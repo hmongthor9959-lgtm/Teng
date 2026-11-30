@@ -189,7 +189,9 @@ async function addFiles(list) {
 const ONLINE_VOICES = {
   "fish-story": {label: "👨 ชายไทย เล่าเรื่อง (ออนไลน์ ฟรี)", model: "fish-audio/s2.1-pro-free:free", voice: "05ff52aa5aff4e9b9f38b3e4403d2e90", format: "mp3"},
   "fish-mid": {label: "👨 ชายไทย เสียงกลาง (ออนไลน์ ฟรี)", model: "fish-audio/s2.1-pro-free:free", voice: "1d5ab69eb15848f89696514d3ac03401", format: "mp3"},
-  "gemini": {label: "👨 ชาย Gemini (ออนไลน์ เสียเงิน)", model: "google/gemini-3.8-flash-lite-tts", voice: "Charon", format: "pcm"}
+  "puck": {label: "👨 ชาย Puck ร่าเริง (Gemini เสียเงิน)", model: "google/gemini-3.8-flash-tts", voice: "Puck", format: "pcm"},
+  "achird": {label: "👨 ชาย Achird เป็นกันเอง (Gemini เสียเงิน)", model: "google/gemini-3.8-flash-tts", voice: "Achird", format: "pcm"},
+  "charon": {label: "👨 ชาย Charon เล่าข้อมูล (Gemini เสียเงิน)", model: "google/gemini-3.8-flash-tts", voice: "Charon", format: "pcm"}
 };
 const player = new Audio();
 let speechRequest = null, audioUrl = "";
