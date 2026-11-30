@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>น้อง AI</title>
+<style>
+:root{--bg:#10141a;--card:#1b222c;--line:#303a48;--text:#eef2f7;--dim:#9aa7b8;--main:#7ee787}
+*{box-sizing:border-box}
+body{margin:0;height:100vh;height:100dvh;display:flex;flex-direction:column;background:var(--bg);color:var(--text);font:16px/1.6 system-ui,sans-serif}
+header{display:flex;align-items:center;gap:8px;padding:10px 14px;padding-top:calc(10px + env(safe-area-inset-top));border-bottom:1px solid var(--line)}
+header b{flex:1;font-size:18px}
+button{font:inherit;font-size:14px;background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:7px 12px}
+button.main{background:var(--main);color:#08210f;border-color:var(--main);font-weight:700}
+input,textarea{font:inherit;width:100%;background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:10px}
+#setup{padding:12px 14px;border-bottom:1px solid var(--line)}
+#setup label{display:flex;gap:8px;align-items:center;margin:8px 0;font-size:14px}
+#setup label input{width:auto}
+#setup small{display:block;color:var(--dim)}
+[hidden]{display:none!important}
+#chat{flex:1;overflow-y:auto;padding:14px}
+.msg{background:var(--card);border-radius:14px;padding:10px 12px;margin-bottom:12px;overflow-wrap:anywhere}
+.user{background:#23483a;margin-left:36px}
+.error{border:1px solid #ff7b72}
+.text{white-space:pre-wrap}
+.meta{color:var(--dim);font-size:12px}
+.code{border:1px solid var(--line);border-radius:10px;margin:8px 0;overflow:hidden}
+.bar{display:flex;gap:8px;align-items:center;padding:6px 8px;background:#0b0f14}
+.bar span{flex:1;color:var(--dim);font-size:13px}
+pre{margin:0;padding:10px;overflow-x:auto;background:#05080b;font:13px/1.5 ui-monospace,Menlo,monospace}
+form{display:flex;gap:8px;align-items:flex-end;padding:10px 14px;padding-bottom:calc(10px + env(safe-area-inset-bottom));border-top:1px solid var(--line)}
+textarea{resize:none}
+#preview{position:fixed;inset:0;background:var(--bg);display:flex;flex-direction:column;padding-top:env(safe-area-inset-top)}
+#preview .bar{padding:10px 14px}
+iframe{flex:1;border:0;background:#fff}
+</style>
+</head>
+<body>
+<header><b>🤖 น้อง AI</b><button id="keyBtn">ตั้งค่า key</button><button id="newBtn">แชทใหม่</button></header>
+
+<section id="setup">
+  <input id="key" type="password" placeholder="วาง API key (sk-or-...)" autocomplete="off" autocapitalize="off">
+  <label><input id="remember" type="checkbox"> จำ key ไว้ในเบราว์เซอร์เครื่องนี้</label>
+  <small>อย่าติ๊กถ้าใช้เครื่องของคนอื่น หรือมีหน้าเว็บที่ไม่ไว้ใจอยู่บนโดเมนเดียวกัน</small>
+  <button id="saveBtn" class="main">บันทึก</button>
+</section>
+
+<main id="chat"><div class="msg">สวัสดีครับน้อง อยากให้ช่วยเขียนโค้ดอะไรครับ</div></main>
+
+<form id="form">
+  <textarea id="input" rows="2" placeholder="พิมพ์งานที่อยากให้ช่วย..."></textarea>
+  <button id="send" class="main">ส่ง</button>
+</form>
+
+<div id="preview" hidden>
+  <div class="bar"><span>ตัวอย่างผลลัพธ์</span><button id="closeBtn">ปิด</button></div>
+  <div id="frameBox" style="flex:1;display:flex"></div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const SYSTEM = {role: "system", content: "คุณคือ น้อง AI ผู้ช่วยเขียนโค้ด ตอบภาษาไทย อธิบายสั้นและเข้าใจง่าย ใส่โค้ดในบล็อก ``` พร้อมชื่อภาษา ถ้าทำหน้าเว็บให้รวม HTML CSS JavaScript เป็นไฟล์เดียว คุณรันคำสั่งไม่ได้ อย่าอ้างว่าทดสอบแล้ว"};
+const KEY_NAME = "nong-ai-key";
+let history = [], controller = null, apiKey = "";
+
+// เบราว์เซอร์บางโหมดใช้ localStorage ไม่ได้
+const store = {
+  get() { try { return localStorage.getItem(KEY_NAME) || ""; } catch { return ""; } },
+  set(v) { try { v ? localStorage.setItem(KEY_NAME, v) : localStorage.removeItem(KEY_NAME); return true; } catch { return false; } }
+};
+
+apiKey = store.get();
+if (apiKey) { $("key").value = apiKey; $("remember").checked = true; $("setup").hidden = true; }
+
+function el(tag, cls, text) {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+function button(label, action) {
+  const b = el("button", "", label);
+  b.type = "button";
+  b.onclick = () => action(b);
+  return b;
+}
+function addMessage(cls) {
+  const box = el("div", "msg " + cls);
+  $("chat").append(box);
+  return box;
+}
+function scrollDown() { $("chat").scrollTop = $("chat").scrollHeight; }
+
+async function copy(text, b) {
+  try { await navigator.clipboard.writeText(text); b.textContent = "ก็อปแล้ว ✓"; }
+  catch { b.textContent = "กดค้างที่โค้ดเพื่อก็อป"; }
+  setTimeout(() => b.textContent = "ก็อป", 2000);
+}
+
+function showPreview(code, lang) {
+  let page = code;
+  if (lang === "js" || lang === "javascript") {
+    page = '<meta charset="utf-8"><pre id="o" style="white-space:pre-wrap"></pre><script>' +
+      'const w=(...a)=>document.getElementById("o").textContent+=a.map(x=>typeof x==="object"?JSON.stringify(x):String(x)).join(" ")+"\\n";' +
+      'console.log=console.error=console.warn=w;onerror=m=>w("error: "+m);<\/script><script>' +
+      code.replace(/<\/script/gi, "<\\/script") + "<\/script>";
+  }
+  const frame = document.createElement("iframe");
+  // ไม่มี allow-same-origin: โค้ดตัวอย่างอ่าน API key ของหน้านี้ไม่ได้
+  frame.setAttribute("sandbox", "allow-scripts allow-modals allow-forms");
+  frame.srcdoc = page;
+  $("frameBox").replaceChildren(frame);
+  $("preview").hidden = false;
+}
+
+function codeBlock(code, lang) {
+  const box = el("div", "code"), bar = el("div", "bar"), pre = el("pre");
+  bar.append(el("span", "", lang || "โค้ด"), button("ก็อป", b => copy(code, b)));
+  const isPage = lang === "html" || /^\s*(<!doctype html|<html)/i.test(code);
+  if (isPage || lang === "js" || lang === "javascript") {
+    bar.append(button("▶ ดูผล", () => showPreview(code, isPage ? "html" : lang)));
+  }
+  pre.textContent = code;
+  box.append(bar, pre);
+  return box;
+}
+
+function render(box, content) {
+  let lines = [], lang = null;   // lang === null คือกำลังอยู่นอกบล็อกโค้ด
+  const flush = () => {
+    const text = lines.join("\n");
+    if (lang !== null) box.append(codeBlock(text, lang));
+    else if (text.trim()) box.append(el("div", "text", text.trim()));
+    lines = [];
+  };
+  for (const line of content.split("\n")) {
+    const fence = line.match(/^\s*```\s*([\w+#.-]*)\s*$/);
+    if (fence && lang === null) { flush(); lang = fence[1].toLowerCase(); }
+    else if (fence && !fence[1]) { flush(); lang = null; }
+    else lines.push(line);
+  }
+  flush();
+}
+
+const ERRORS = {
+  401: "key ไม่ถูกต้องหรือหมดอายุ กด 'ตั้งค่า key' แล้ววางใหม่",
+  402: "บัญชีหรือ key ติดเรื่องเครดิต ตรวจสอบในเว็บ OpenRouter",
+  429: "ใช้ถี่เกินไปหรือครบโควตาฟรี รอสักพักแล้วลองใหม่"
+};
+
+async function ask(messages, signal) {
+  const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+    method: "POST", signal,
+    headers: {"Authorization": "Bearer " + apiKey, "Content-Type": "application/json"},
+    body: JSON.stringify({model: "openrouter/free", messages})
+  });
+  const data = await res.json().catch(() => ({}));
+  const content = data.choices?.[0]?.message?.content;
+  if (!res.ok || !content) {
+    throw new Error(ERRORS[res.status] || data.error?.message || "AI ไม่ได้ตอบ ลองส่งอีกครั้ง (" + res.status + ")");
+  }
+  return {content, model: data.model};
+}
+
+$("form").onsubmit = async event => {
+  event.preventDefault();
+  if (controller) { controller.abort(); return; }
+  const text = $("input").value.trim();
+  if (!text) return;
+  if (!apiKey) { $("setup").hidden = false; $("key").focus(); return; }
+
+  render(addMessage("user"), text);
+  $("input").value = "";
+  const waiting = addMessage("");
+  waiting.textContent = "กำลังคิด...";
+  scrollDown();
+  const current = controller = new AbortController();
+  $("send").textContent = "หยุด";
+  const question = {role: "user", content: text};
+  try {
+    const reply = await ask([SYSTEM, ...history.slice(-20), question], current.signal);
+    history.push(question, {role: "assistant", content: reply.content});
+    waiting.textContent = "";
+    render(waiting, reply.content);
+    if (reply.model) waiting.append(el("div", "meta", "โมเดล: " + reply.model));
+    waiting.scrollIntoView({block: "start"});
+  } catch (e) {
+    waiting.classList.add("error");
+    waiting.textContent = e.name === "AbortError" ? "หยุดแล้ว" :
+      e instanceof TypeError ? "เชื่อมต่อไม่ได้ ตรวจอินเทอร์เน็ตแล้วลองใหม่" : e.message;
+    if (!$("input").value) $("input").value = text;
+    scrollDown();
+  } finally {
+    controller = null;
+    $("send").textContent = "ส่ง";
+  }
+};
+
+$("saveBtn").onclick = () => {
+  apiKey = $("key").value.trim();
+  if (!apiKey) { store.set(""); return; }
+  const ok = store.set($("remember").checked ? apiKey : "");
+  if (!ok && $("remember").checked) alert("เบราว์เซอร์นี้จำ key ไม่ได้ ใช้ได้จนกว่าจะปิดหน้า");
+  $("setup").hidden = true;
+};
+$("keyBtn").onclick = () => $("setup").hidden = !$("setup").hidden;
+$("newBtn").onclick = () => {
+  if (controller) controller.abort();
+  history = [];
+  $("chat").replaceChildren(el("div", "msg", "เริ่มแชทใหม่แล้วครับ"));
+};
+$("closeBtn").onclick = () => { $("preview").hidden = true; $("frameBox").replaceChildren(); };
+</script>
+</body>
+</html>
