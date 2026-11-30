@@ -1,0 +1,805 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>น้อง AI</title>
+<style>
+:root{--bg:#10141a;--card:#1b222c;--line:#303a48;--text:#eef2f7;--dim:#9aa7b8;--main:#7ee787}
+*{box-sizing:border-box}
+body{margin:0;height:100vh;height:100dvh;display:flex;flex-direction:column;background:var(--bg);color:var(--text);font:16px/1.6 system-ui,sans-serif}
+header{display:flex;align-items:center;gap:8px;padding:10px 14px;padding-top:calc(10px + env(safe-area-inset-top));border-bottom:1px solid var(--line)}
+header b{flex:1;font-size:18px}
+button{font:inherit;font-size:14px;background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:7px 12px}
+button.main{background:var(--main);color:#08210f;border-color:var(--main);font-weight:700}
+input,textarea{font:inherit;width:100%;background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:10px}
+#setup{padding:12px 14px;border-bottom:1px solid var(--line)}
+#setup label{display:flex;gap:8px;align-items:center;margin:8px 0;font-size:14px}
+#setup label input{width:auto}
+#setup small{display:block;color:var(--dim)}
+[hidden]{display:none!important}
+#chat{flex:1;overflow-y:auto;padding:14px}
+.msg{background:var(--card);border-radius:14px;padding:10px 12px;margin-bottom:12px;overflow-wrap:anywhere}
+.user{background:#23483a;margin-left:36px}
+.error{border:1px solid #ff7b72}
+.error-note{color:#ffb4ac}
+.text{white-space:pre-wrap}
+.meta{color:var(--dim);font-size:12px}
+details{margin:8px 0}
+summary{color:var(--dim);font-size:14px}
+.code{border:1px solid var(--line);border-radius:10px;margin:8px 0;overflow:hidden}
+.bar{display:flex;gap:8px;align-items:center;padding:6px 8px;background:#0b0f14}
+.bar span{flex:1;color:var(--dim);font-size:13px}
+pre{margin:0;padding:10px;overflow-x:auto;background:#05080b;font:13px/1.5 ui-monospace,Menlo,monospace}
+form{display:flex;gap:8px;align-items:flex-end;padding:10px 14px;padding-bottom:calc(10px + env(safe-area-inset-bottom));border-top:1px solid var(--line)}
+textarea{resize:none}
+#preview{position:fixed;inset:0;background:var(--bg);display:flex;flex-direction:column;padding-top:env(safe-area-inset-top)}
+#preview .bar{padding:10px 14px}
+iframe{flex:1;border:0;background:#fff}
+#files{display:flex;flex-wrap:wrap;gap:6px;padding:8px 14px 0}
+#attach{padding:10px 12px;font-size:20px}
+#setup{max-height:60dvh;overflow-y:auto;flex-shrink:0}
+#voiceSettings{margin-top:10px}
+select{flex:1;min-width:0;font:inherit;background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:6px}
+</style>
+</head>
+<body>
+<header><b>🤖 น้อง AI</b><button id="keyBtn">ตั้งค่า</button><button id="newBtn">แชทใหม่</button></header>
+
+<section id="setup">
+  <input id="key" type="password" placeholder="วาง API key (sk-or-...)" autocomplete="off" autocapitalize="off">
+  <label><input id="remember" type="checkbox"> จำ key ไว้ในเบราว์เซอร์เครื่องนี้</label>
+  <small>อย่าติ๊กถ้าใช้เครื่องของคนอื่น หรือมีหน้าเว็บที่ไม่ไว้ใจอยู่บนโดเมนเดียวกัน</small>
+  <button id="saveBtn" class="main">บันทึก</button>
+  <div id="voiceSettings">
+    <label>เสียง <select id="voiceSelect"></select></label>
+    <label>ความทุ้ม <input id="pitch" type="range" min="0.5" max="1.2" step="0.05"> <span id="pitchText"></span></label>
+    <small>ความทุ้มใช้กับเสียงของเครื่องเท่านั้น เสียงออนไลน์จะส่งข้อความที่อ่านไปให้ผู้ให้บริการเสียง</small>
+    <label>ความเร็ว <input id="rate" type="range" min="0.8" max="1.8" step="0.1" value="1.1"> <span id="rateText"></span></label>
+    <button id="testVoice" type="button">🔊 ลองฟัง</button>
+  </div>
+</section>
+
+<main id="chat"><div class="msg">สวัสดีครับน้อง อยากให้ช่วยเขียนโค้ดอะไรครับ</div></main>
+
+<div id="files" hidden></div>
+<form id="form">
+  <button id="attach" type="button" aria-label="อัปโหลดไฟล์">📎</button>
+  <input id="picker" type="file" multiple hidden>
+  <textarea id="input" rows="2" placeholder="พิมพ์งานที่อยากให้ช่วย..."></textarea>
+  <button id="send" class="main">ส่ง</button>
+</form>
+
+<div id="preview" hidden>
+  <div class="bar"><span>ตัวอย่างผลลัพธ์</span><button id="closeBtn">ปิด</button></div>
+  <div id="frameBox" style="flex:1;display:flex"></div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const SYSTEM = {role: "system", content: `คุณคือ น้อง AI ผู้ช่วยเขียนโค้ด ตอบภาษาไทย ตอบกระชับ ใส่โค้ดในบล็อก \`\`\` พร้อมชื่อภาษา ถ้าทำหน้าเว็บให้รวม HTML CSS JavaScript เป็นไฟล์เดียว คุณรันคำสั่งไม่ได้ อย่าอ้างว่าทดสอบแล้ว
+เรื่อง Minecraft ให้ถือว่าเป็น Bedrock Edition บนมือถือเสมอ ห้ามใช้ pack.mcmeta หรือโฟลเดอร์ assets/ ซึ่งเป็นของ Java
+เมื่อผู้ใช้ขอสร้างแพ็กหรือแอดออน ให้ส่งทุกไฟล์เป็นบล็อกโค้ดที่ระบุพาธในบรรทัดเปิด เช่น
+\`\`\`json file=RP/texts/languages.json
+\`\`\`javascript file=BP/scripts/main.js
+- ขึ้นต้นพาธด้วย RP/ (resource pack) หรือ BP/ (behavior pack) ถ้าผู้ใช้ขอ resource pack ล้วน ห้ามมี BP/
+- ไม่ต้องเขียน manifest.json และ pack_icon.png ระบบสร้างให้
+- รูปภาพ: เขียนเป็น SVG ครบทั้งรูปในบล็อก \`\`\`svg file=RP/textures/....png ระบบจะแปลงเป็น PNG ใช้รูปทรงง่าย ๆ แบบพิกเซล ห้ามอ้างไฟล์ภายนอก
+- แต่ง hotbar: RP/textures/ui/hotbar_slot.png (20x22 ระบบคัดลอกให้ครบ 9 ช่อง), RP/textures/ui/selected_hotbar_slot.png (24x24), RP/textures/ui/hotbar_start_cap.png และ hotbar_end_cap.png (1x22)
+- เวลาแก้ไข ให้ส่งไฟล์ของแพ็กใหม่ครบทุกไฟล์
+- พาธต้องอยู่ในบรรทัดเปิดบล็อกโค้ดเท่านั้น ห้ามเขียนชื่อไฟล์เป็นหัวข้อแยกบรรทัด ห้ามสร้างโฟลเดอร์ชื่อ mcpacks หรือโฟลเดอร์ชื่อแพ็ก
+- ปุ่มสร้าง .mcpack มีอยู่ในหน้านี้แล้ว ถ้าผู้ใช้ขอ mcpack ให้ส่งไฟล์ตามรูปแบบข้างบน
+- ถ้าขอเปลี่ยนท่าเดินผู้เล่น ใช้ไฟล์นี้เป็นต้นแบบ แล้วปรับตัวเลขตามที่ขอ (ไม่ต้องมีโมเดลหรือรูป) ส่งไฟล์นี้ไฟล์เดียว ใช้ตัวแปร variable.tcos0 เท่านั้น ห้ามสร้างชื่อท่าใหม่ เพราะเกมจะไม่เรียกใช้
+- ห้ามส่ง RP/entity/player.entity.json และ RP/animation_controllers/player.* เพราะจะทับตัวผู้เล่นจนขยับไม่ได้
+\`\`\`json file=RP/animations/player.animation.json
+{"format_version":"1.8.0","animations":{
+"animation.player.move.arms":{"loop":true,"bones":{"leftarm":{"rotation":["variable.tcos0 * 1.8",0,0]},"rightarm":{"rotation":["variable.tcos0 * -1.8",0,0]}}},
+"animation.player.move.legs":{"loop":true,"bones":{"leftleg":{"rotation":["variable.tcos0 * -1.6",0,0]},"rightleg":{"rotation":["variable.tcos0 * 1.6",0,0]}}}}}
+\`\`\`
+- คุณเป็นผู้ชาย ลงท้ายด้วย "ครับ"
+- ผู้ใช้ไม่เห็นโค้ด อย่าอธิบายโค้ด บอกสั้น ๆ ไม่เกิน 3 บรรทัดว่าในเกมจะเห็นหรือทำอะไรได้
+- แพ็กต้องมีผลที่เห็นได้จริงในเกม ห้ามส่งแค่โครงเปล่าหรือ console.log ถ้าคำขอไม่ชัดว่าอยากได้อะไร ให้ถามก่อน ยังไม่ต้องส่งไฟล์
+- ไฟล์ภาษาใช้ RP/texts/en_US.lang รูปแบบ key=value บรรทัดละคู่
+- สคริปต์อยู่ที่ BP/scripts/main.js เริ่มด้วย import { world, system } from "@minecraft/server"; ใช้เฉพาะ API รุ่น stable`};
+const KEY_NAME = "nong-ai-key";
+let history = [], controller = null, apiKey = "", attached = [];
+const MAX_FILES_SIZE = 150000;  // รวมทุกไฟล์ (ไบต์)
+const EXT = {html:"html", css:"css", js:"js", javascript:"js", json:"json", python:"py", py:"py", java:"java", typescript:"ts", ts:"ts", php:"php", bash:"sh", sh:"sh", markdown:"md", md:"md", xml:"xml", c:"c", cpp:"cpp", lua:"lua", sql:"sql"};
+
+// เบราว์เซอร์บางโหมดใช้ localStorage ไม่ได้
+const store = {
+  get() { try { return localStorage.getItem(KEY_NAME) || ""; } catch { return ""; } },
+  set(v) { try { v ? localStorage.setItem(KEY_NAME, v) : localStorage.removeItem(KEY_NAME); return true; } catch { return false; } }
+};
+
+apiKey = store.get();
+if (apiKey) { $("key").value = apiKey; $("remember").checked = true; $("setup").hidden = true; }
+
+function el(tag, cls, text) {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+function button(label, action) {
+  const b = el("button", "", label);
+  b.type = "button";
+  b.onclick = () => action(b);
+  return b;
+}
+function addMessage(cls) {
+  const box = el("div", "msg " + cls);
+  $("chat").append(box);
+  return box;
+}
+function scrollDown() { $("chat").scrollTop = $("chat").scrollHeight; }
+
+async function copy(text, b) {
+  try { await navigator.clipboard.writeText(text); b.textContent = "ก็อปแล้ว ✓"; }
+  catch { b.textContent = "กดค้างที่โค้ดเพื่อก็อป"; }
+  setTimeout(() => b.textContent = "ก็อป", 2000);
+}
+
+function saveBlob(blob, name) {
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = name;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+}
+
+function download(code, lang, path) {
+  const ext = /^\s*(<!doctype html|<html)/i.test(code) ? "html" : EXT[lang] || "txt";
+  const base = ext === "html" ? "page" : "code";  // ไม่ใช้ index.html กันทับเว็บเดิม
+  const suggested = path ? path.split("/").pop().replace(/\.png$/i, ".svg") : base + "." + ext;
+  const name = prompt("ตั้งชื่อไฟล์", suggested);
+  if (!name || !name.trim()) return;
+  saveBlob(new Blob([code], {type: "application/octet-stream"}), name.trim());
+}
+
+function showFiles() {
+  $("files").hidden = !attached.length;
+  $("files").replaceChildren(...attached.map(file =>
+    button("📄 " + file.name + " ✕", () => { attached = attached.filter(x => x !== file); showFiles(); })));
+}
+
+async function addFiles(list) {
+  const problems = [];
+  for (const file of list) {
+    const used = attached.filter(x => x.name !== file.name).reduce((n, x) => n + x.size, 0);
+    if (used + file.size > MAX_FILES_SIZE) { problems.push(file.name + ": ใหญ่เกินไป (รวมได้ไม่เกิน 150 KB)"); continue; }
+    try {
+      const text = new TextDecoder("utf-8", {fatal: true}).decode(await file.arrayBuffer());
+      if (text.includes("\0")) throw new Error("binary");
+      attached = attached.filter(x => x.name !== file.name);
+      attached.push({name: file.name, size: file.size, text});
+    } catch {
+      problems.push(file.name + ": อ่านไม่ได้ รองรับเฉพาะไฟล์ข้อความหรือโค้ด");
+    }
+  }
+  showFiles();
+  if (problems.length) alert(problems.join("\n"));
+}
+
+// ---------- อ่านออกเสียง ----------
+// เสียงผู้ชายออนไลน์ผ่าน OpenRouter (ใช้ key เดียวกับแชท)
+// เสียงฟรีของ Fish Audio ประกาศให้ฟรีถึง 30 พ.ย. 2026 หลังจากนั้นอาจใช้ไม่ได้
+const ONLINE_VOICES = {
+  // Veda ไม่อยู่ในรายชื่อเสียงสำเร็จรูป 30 เสียง อาจใช้ผ่าน OpenRouter ไม่ได้
+  "veda": {label: "🎙 Veda อบอุ่น (Gemini เสียเงิน, ทดลอง)", model: "google/gemini-3.8-flash-tts", voice: "Veda", format: "pcm", style: "Warm, thoughtful"},
+  "fish-story": {label: "👨 ชายไทย เล่าเรื่อง (ออนไลน์ ฟรี)", model: "fish-audio/s2.1-pro-free:free", voice: "05ff52aa5aff4e9b9f38b3e4403d2e90", format: "mp3"},
+  "fish-mid": {label: "👨 ชายไทย เสียงกลาง (ออนไลน์ ฟรี)", model: "fish-audio/s2.1-pro-free:free", voice: "1d5ab69eb15848f89696514d3ac03401", format: "mp3"},
+  "puck": {label: "👨 ชาย Puck ร่าเริง (Gemini เสียเงิน)", model: "google/gemini-3.8-flash-tts", voice: "Puck", format: "pcm"},
+  "achird": {label: "👨 ชาย Achird เป็นกันเอง (Gemini เสียเงิน)", model: "google/gemini-3.8-flash-tts", voice: "Achird", format: "pcm"},
+  "charon": {label: "👨 ชาย Charon เล่าข้อมูล (Gemini เสียเงิน)", model: "google/gemini-3.8-flash-tts", voice: "Charon", format: "pcm"}
+};
+const player = new Audio();
+let speechRequest = null, audioUrl = "";
+const synth = window.speechSynthesis;
+const pref = {
+  get(k) { try { return localStorage.getItem("nong-ai-" + k) || ""; } catch { return ""; } },
+  set(k, v) { try { localStorage.setItem("nong-ai-" + k, v); } catch {} }
+};
+const isMale = v => /niwat|นิวัฒน์|(^|[^e])male|ผู้ชาย/i.test(v.name);
+function thaiVoices() {   // เสียงผู้ชาย (ถ้าเครื่องมี) ขึ้นก่อน
+  return (synth ? synth.getVoices() : []).filter(v => v.lang.toLowerCase().startsWith("th")).sort((a, b) => isMale(b) - isMale(a));
+}
+function makeUtterance(text) {
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = "th-TH";
+  u.rate = Number($("rate").value);
+  const voices = thaiVoices();
+  const voice = voices.find(v => v.voiceURI === $("voiceSelect").value) || voices[0];
+  if (voice) u.voice = voice;
+  u.pitch = Number($("pitch").value);
+  return u;
+}
+// ถ้าไม่มีเสียงผู้ชายในเครื่อง ลดระดับเสียงให้ทุ้มลงแทน
+function showPitch() {
+  const voice = thaiVoices().find(v => v.voiceURI === $("voiceSelect").value);
+  $("pitch").value = pref.get("pitch") || (voice && isMale(voice) ? "1" : "0.65");
+  $("pitchText").textContent = Number($("pitch").value).toFixed(2);
+}
+function listVoices() {
+  const options = thaiVoices().map(v => Object.assign(el("option", "", v.name), {value: v.voiceURI}));
+  if (!options.length && synth) options.push(Object.assign(el("option", "", "เสียงไทยของเครื่อง"), {value: ""}));
+  options.unshift(...Object.entries(ONLINE_VOICES).map(([id, v]) => Object.assign(el("option", "", v.label), {value: id})));
+  $("voiceSelect").replaceChildren(...options);
+  const saved = pref.get("voice2");
+  if (options.some(o => o.value === saved)) $("voiceSelect").value = saved;
+  showPitch();
+}
+let speaking = null, utterances = [];
+
+function stopSpeaking() {
+  if (speaking) speaking.textContent = speaking.dataset.label || "🔊 ฟัง";
+  if (speechRequest) speechRequest.abort();
+  speechRequest = null;
+  player.onended = player.onerror = null;
+  player.pause();
+  speaking = null;
+  utterances = [];
+  if (synth) synth.cancel();
+}
+
+function speak(text, b) {
+  stopSpeaking();
+  const clean = text.replace(/https?:\/\/\S+/g, " ")
+    .replace(/[*_#`>|~]|\p{Extended_Pictographic}/gu, " ").replace(/\s+/g, " ").trim()
+    || "มีโค้ดให้ดูบนหน้าจอครับ";
+  // แบ่งเป็นท่อนสั้น ๆ เพราะบางเบราว์เซอร์หยุดอ่านกลางทางเมื่อข้อความยาว
+  const parts = clean.match(/[\s\S]{1,160}(?=\s|$)|[\s\S]{1,160}/g);
+  speaking = b;
+  b.textContent = "⏹ หยุดอ่าน";
+  const online = ONLINE_VOICES[$("voiceSelect").value];
+  if (online) { speakOnline(clean, online, b); return; }
+  if (!synth) { stopSpeaking(); return; }
+  utterances = parts.map((part, i) => {
+    const u = makeUtterance(part.trim());
+    if (i === parts.length - 1) u.onend = () => { if (utterances.includes(u)) stopSpeaking(); };
+    return u;
+  });
+  utterances.forEach(u => synth.speak(u));
+}
+
+// ไฟล์ WAV จากข้อมูลเสียงดิบ (16 บิต ช่องเดียว)
+function toWav(pcm, sampleRate) {
+  const v = new DataView(new ArrayBuffer(44));
+  const word = (at, text) => [...text].forEach((c, i) => v.setUint8(at + i, c.charCodeAt(0)));
+  word(0, "RIFF"); v.setUint32(4, 36 + pcm.byteLength, true); word(8, "WAVEfmt ");
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, sampleRate, true); v.setUint32(28, sampleRate * 2, true);
+  v.setUint16(32, 2, true); v.setUint16(34, 16, true); word(36, "data"); v.setUint32(40, pcm.byteLength, true);
+  return new Blob([v, pcm], {type: "audio/wav"});
+}
+
+async function speakOnline(text, option, b) {
+  if (!apiKey) { stopSpeaking(); alert("ใส่ API key แล้วกดบันทึกก่อนครับ"); return; }
+  // iPhone ยอมให้เล่นเสียงทีหลังได้ ถ้าเริ่มเล่นทันทีตอนกดปุ่ม จึงเล่นเสียงเงียบก่อน
+  player.src = URL.createObjectURL(toWav(new Uint8Array(1600), 8000));
+  player.play().catch(() => {});
+  const current = speechRequest = new AbortController();
+  b.textContent = "⏳ โหลดเสียง... (กดเพื่อหยุด)";
+  try {
+    const res = await fetch("https://openrouter.ai/api/v1/audio/speech", {
+      method: "POST", signal: current.signal,
+      headers: {"Authorization": "Bearer " + apiKey, "Content-Type": "application/json"},
+      body: JSON.stringify({model: option.model, voice: option.voice, input: text.slice(0, 3000), response_format: option.format, instructions: option.style})
+    });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new Error("(" + res.status + ") " + (data.error?.message || ""));
+    }
+    const data = await res.arrayBuffer();
+    if (speechRequest !== current) return;
+    const rate = Number((res.headers.get("Content-Type") || "").match(/rate=(\d+)/)?.[1]) || 24000;
+    if (audioUrl) URL.revokeObjectURL(audioUrl);
+    audioUrl = URL.createObjectURL(option.format === "pcm" ? toWav(data, rate) : new Blob([data], {type: "audio/mpeg"}));
+    player.src = audioUrl;
+    player.playbackRate = Number($("rate").value);
+    player.onended = stopSpeaking;
+    await player.play();
+    b.textContent = "⏹ หยุดอ่าน";
+  } catch (e) {
+    if (speechRequest !== current) return;   // ผู้ใช้กดหยุดเอง
+    stopSpeaking();
+    alert("เสียงออนไลน์ใช้ไม่ได้ " + e.message + "\nลองเลือกเสียงอื่นในปุ่ม ตั้งค่า");
+  }
+}
+
+function speakButton(box) {
+  const text = [...box.querySelectorAll(".text")].map(n => n.textContent).join(" ");
+  return button("🔊 ฟัง", b => speaking === b ? stopSpeaking() : speak(text, b));
+}
+
+// ---------- สร้างไฟล์ .mcpack / .mcaddon ----------
+const CRC_TABLE = Array.from({length: 256}, (_, n) => {
+  for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1;
+  return n >>> 0;
+});
+function crc32(bytes) {
+  let c = 0xffffffff;
+  for (const b of bytes) c = CRC_TABLE[(c ^ b) & 255] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+function makeZip(files) {   // files: Map(path -> Uint8Array) เก็บแบบไม่บีบอัด
+  const parts = [], central = [];
+  let offset = 0;
+  const record = fields => {
+    const view = new DataView(new ArrayBuffer(fields.reduce((n, f) => n + f[0], 0)));
+    let at = 0;
+    for (const [size, value] of fields) {
+      size === 4 ? view.setUint32(at, value, true) : view.setUint16(at, value, true);
+      at += size;
+    }
+    return new Uint8Array(view.buffer);
+  };
+  for (const [path, entry] of files) {
+    const stored = entry instanceof Uint8Array;
+    const data = stored ? entry : entry.raw;
+    const name = new TextEncoder().encode(path);
+    const common = [[2,20],[2,0x800],[2,stored ? 0 : entry.method],[2,0],[2,33],[4,stored ? crc32(data) : entry.crc],
+      [4,data.length],[4,stored ? data.length : entry.size],[2,name.length],[2,0]];
+    const local = record([[4,0x04034b50], ...common]);
+    central.push(record([[4,0x02014b50],[2,20], ...common, [2,0],[2,0],[2,0],[4,0],[4,offset]]), name);
+    parts.push(local, name, data);
+    offset += local.length + name.length + data.length;
+  }
+  const size = central.reduce((n, p) => n + p.length, 0);
+  const end = record([[4,0x06054b50],[2,0],[2,0],[2,files.size],[2,files.size],[4,size],[4,offset],[2,0]]);
+  return new Blob([...parts, ...central, end], {type: "application/octet-stream"});
+}
+
+const canvasBytes = canvas => new Promise((ok, fail) => canvas.toBlob(
+  async blob => blob ? ok(new Uint8Array(await blob.arrayBuffer())) : fail(new Error("สร้างรูปไม่ได้")), "image/png"));
+
+async function svgToPng(svg, fixed) {
+  const doc = new DOMParser().parseFromString(svg, "image/svg+xml");
+  const root = doc.documentElement;
+  if (root.nodeName !== "svg" || doc.querySelector("parsererror")) throw new Error("โค้ด SVG ผิด");
+  const box = (root.getAttribute("viewBox") || "").trim().split(/[\s,]+/).map(Number);
+  const side = (attr, i) => Math.min(512, Math.round(parseFloat(root.getAttribute(attr)) || box[i] || 64));
+  const [width, height] = fixed || [side("width", 2), side("height", 3)];
+  if (!root.getAttribute("viewBox")) root.setAttribute("viewBox", "0 0 " + side("width", 2) + " " + side("height", 3));
+  root.setAttribute("width", width);
+  root.setAttribute("height", height);
+  const image = new Image();
+  image.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(new XMLSerializer().serializeToString(root));
+  await image.decode();
+  const canvas = Object.assign(document.createElement("canvas"), {width, height});
+  canvas.getContext("2d").drawImage(image, 0, 0, width, height);
+  return canvasBytes(canvas);
+}
+
+async function iconPng() {
+  const canvas = Object.assign(document.createElement("canvas"), {width: 64, height: 64});
+  const g = canvas.getContext("2d");
+  g.fillStyle = "#23483a"; g.fillRect(0, 0, 64, 64);
+  g.fillStyle = "#7ee787"; g.fillRect(16, 16, 32, 32);
+  return canvasBytes(canvas);
+}
+
+const uuid = () => crypto.randomUUID ? crypto.randomUUID() :
+  "10000000-1000-4000-8000-100000000000".replace(/[018]/g, c => (c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> c / 4).toString(16));
+
+// ขนาดรูป UI ของ Bedrock
+const UI_SIZES = {"textures/ui/hotbar_slot.png": [20, 22], "textures/ui/selected_hotbar_slot.png": [24, 24],
+  "textures/ui/hotbar_start_cap.png": [1, 22], "textures/ui/hotbar_end_cap.png": [1, 22]};
+for (let i = 0; i < 9; i++) UI_SIZES["textures/ui/hotbar_" + i + ".png"] = [20, 22];
+
+const PACK_FOLDERS = {
+  RP: ["animation_controllers","animations","attachables","biomes","entity","fogs","font","items","materials","models","particles","render_controllers","sounds","texts","textures","ui","block_culling","atmospherics","lighting","color_grading","water","pbr"],
+  BP: ["aim_assist","animation_controllers","animations","biomes","blocks","cameras","dialogue","entities","feature_rules","features","functions","item_catalog","items","loot_tables","recipes","scripts","spawn_rules","structures","texts","trading","worldgen"]
+};
+
+async function buildPack(list, name) {
+  const packs = {RP: new Map(), BP: new Map()}, problems = [];
+  let useful = 0;   // จำนวนไฟล์ที่มีผลในเกมจริง (ไม่นับไฟล์ภาษา)
+  for (const file of list) {
+    let path = file.path.replace(/\\/g, "/").replace(/^(\.\/|\/)+/, "");
+    let type = "RP";
+    const prefix = path.match(/^(RP|BP)\//i);
+    if (prefix) { type = prefix[1].toUpperCase(); path = path.slice(3); }
+    if (!path || path.split("/").includes("..")) { problems.push(file.path + ": ชื่อไฟล์ไม่ถูกต้อง"); continue; }
+    if (/(^|\/)manifest\.json$/i.test(path)) continue;   // หน้าเว็บสร้างให้เอง จะได้ UUID ถูกต้อง
+    if (path.includes("/") && !PACK_FOLDERS[type].includes(path.split("/")[0])) {
+      problems.push(file.path + ": Minecraft Bedrock ไม่รู้จักโฟลเดอร์นี้"); continue;
+    }
+    if (type === "RP" && /^(entity\/player\.entity\.json|animation_controllers\/player\.)/i.test(path)) {
+      problems.push(file.path + ": ห้ามส่งไฟล์นี้ จะทับตัวผู้เล่นจนพัง ให้ส่งแค่ RP/animations/player.animation.json"); continue;
+    }
+    try {
+      let data;
+      if (/\.(png|jpg|tga|ogg|fsb|wav)$/i.test(path)) {
+        if (!/\.png$/i.test(path) || !file.code.includes("<svg")) throw new Error("สร้างได้เฉพาะรูป PNG จากโค้ด SVG");
+        data = await svgToPng(file.code.slice(file.code.indexOf("<svg")), UI_SIZES[path]);
+      } else {
+        if (/\.json$/i.test(path)) {
+          try { JSON.parse(file.code.replace(/("(?:\\.|[^"\\])*")|\/\/.*|\/\*[\s\S]*?\*\//g, (m, s) => s || "")); }
+          catch { throw new Error("JSON ผิดรูปแบบ"); }
+        }
+        data = new TextEncoder().encode(file.code);
+      }
+      if (type === "RP" && path === "textures/ui/hotbar_slot.png") {
+        for (let i = 0; i < 9; i++) packs.RP.set("textures/ui/hotbar_" + i + ".png", data);
+      } else packs[type].set(path, data);
+      if (!/^(texts\/|pack_icon\.png$)/i.test(path)) useful++;
+    } catch (e) { problems.push(file.path + ": " + e.message); }
+  }
+  if (problems.length) throw new Error(problems.join("\n"));
+  const types = Object.keys(packs).filter(t => packs[t].size);
+  if (!types.length || !useful) throw new Error("ไม่มีไฟล์ที่ทำให้เห็นผลในเกม");
+
+  const ids = {RP: uuid(), BP: uuid()}, icon = await iconPng(), all = new Map();
+  for (const type of types) {
+    const files = packs[type];
+    const manifest = {format_version: 2,
+      header: {name: name + (types.length > 1 ? " " + type : ""), description: "สร้างด้วย น้อง AI",
+        uuid: ids[type], version: [1, 0, 0], min_engine_version: [1, 21, 0]},
+      modules: [{type: type === "RP" ? "resources" : "data", uuid: uuid(), version: [1, 0, 0]}]};
+    const deps = [];
+    if (type === "BP" && packs.RP.size) deps.push({uuid: ids.RP, version: [1, 0, 0]});
+    if (type === "BP" && files.has("scripts/main.js")) {
+      manifest.modules.push({type: "script", language: "javascript", entry: "scripts/main.js", uuid: uuid(), version: [1, 0, 0]});
+      deps.push({module_name: "@minecraft/server", version: "2.0.0"});
+    }
+    if (deps.length) manifest.dependencies = deps;
+    files.set("manifest.json", new TextEncoder().encode(JSON.stringify(manifest, null, 2)));
+    if (!files.has("pack_icon.png")) files.set("pack_icon.png", icon);
+    for (const [path, data] of files) all.set((types.length > 1 ? type + "/" : "") + path, data);
+  }
+  return {blob: makeZip(all), ext: types.length > 1 ? ".mcaddon" : ".mcpack", packs, types, ids};
+}
+
+function packButton(files) {
+  const b = button("📦 โหลดไฟล์เข้าเกม (" + files.length + " ไฟล์)", async () => {
+    const typed = prompt("ตั้งชื่อแพ็ก", "NongPack");
+    if (!typed) return;
+    const name = typed.replace(/[\\/:*?"<>|]/g, "").trim() || "NongPack";
+    b.disabled = true;
+    try {
+      const pack = await buildPack(files, name);
+      saveBlob(pack.blob, name + pack.ext);
+    } catch (e) {
+      alert("สร้างไฟล์ไม่ได้\n" + e.message + "\n\nลองสั่ง AI ว่า: ช่วยแก้ไฟล์ที่ผิด แล้วส่งทุกไฟล์ใหม่");
+    } finally { b.disabled = false; }
+  });
+  b.className = "main";
+  return b;
+}
+
+// ---------- ใส่แพ็กลงในโลก .mcworld ----------
+function readZip(bytes) {   // อ่านสารบัญ zip โดยคงข้อมูลที่บีบอัดไว้ตามเดิม
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
+  let end = bytes.length - 22;
+  while (end >= 0 && view.getUint32(end, true) !== 0x06054b50) end--;
+  if (end < 0) throw new Error("ไฟล์นี้ไม่ใช่ .mcworld");
+  const count = view.getUint16(end + 10, true);
+  let at = view.getUint32(end + 16, true);
+  if (count === 0xffff || at === 0xffffffff) throw new Error("โลกใหญ่เกินไป");
+  const files = new Map();
+  for (let i = 0; i < count; i++) {
+    const nameLength = view.getUint16(at + 28, true), local = view.getUint32(at + 42, true);
+    const length = view.getUint32(at + 20, true);
+    const name = new TextDecoder().decode(bytes.subarray(at + 46, at + 46 + nameLength));
+    const start = local + 30 + view.getUint16(local + 26, true) + view.getUint16(local + 28, true);
+    files.set(name, {raw: bytes.subarray(start, start + length), method: view.getUint16(at + 10, true),
+      crc: view.getUint32(at + 16, true), size: view.getUint32(at + 24, true)});
+    at += 46 + nameLength + view.getUint16(at + 30, true) + view.getUint16(at + 32, true);
+  }
+  return files;
+}
+
+async function entryText(entry) {
+  if (entry.method === 0) return new TextDecoder().decode(entry.raw);
+  const stream = new Blob([entry.raw]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
+  return new Response(stream).text();
+}
+
+async function addToWorld(worldFile, list, name) {
+  if (worldFile.size > 150e6) throw new Error("โลกใหญ่เกินไป (ไม่เกิน 150 MB)");
+  const world = readZip(new Uint8Array(await worldFile.arrayBuffer()));
+  const level = [...world.keys()].filter(k => k === "level.dat" || k.endsWith("/level.dat"))
+    .sort((a, b) => a.length - b.length)[0];
+  if (level === undefined) throw new Error("ไม่พบ level.dat เลือกไฟล์โลกที่ส่งออกจากเกม");
+  const root = level.slice(0, -"level.dat".length);
+  const pack = await buildPack(list, name);
+  for (const type of pack.types) {
+    const kind = type === "RP" ? "resource" : "behavior";
+    const folder = root + kind + "_packs/" + name + "_" + pack.ids[type].slice(0, 8) + "/";
+    for (const [path, data] of pack.packs[type]) world.set(folder + path, data);
+    const listName = root + "world_" + kind + "_packs.json";
+    let active = [];
+    if (world.has(listName)) {
+      try { active = JSON.parse(await entryText(world.get(listName))); }
+      catch { throw new Error("อ่านรายการแพ็กเดิมของโลกไม่ได้"); }
+    }
+    active.unshift({pack_id: pack.ids[type], version: [1, 0, 0]});
+    world.set(listName, new TextEncoder().encode(JSON.stringify(active, null, 2)));
+  }
+  return makeZip(world);
+}
+
+function worldButton(files) {
+  return button("🌍 ใส่ลงในโลก (.mcworld)", () => {
+    const picker = Object.assign(document.createElement("input"), {type: "file", hidden: true});
+    document.body.append(picker);
+    picker.onchange = async () => {
+      const file = picker.files[0];
+      picker.remove();
+      if (!file) return;
+      try {
+        const world = await addToWorld(file, files, "NongPack");
+        // ต้องกดอีกครั้ง เพราะบางเบราว์เซอร์ไม่ยอมดาวน์โหลดหลังเลือกไฟล์
+        const save = button("⬇ บันทึกโลกใหม่", () =>
+          saveBlob(world, file.name.replace(/(\.mcworld|\.zip)?$/i, "") + "-nong.mcworld"));
+        save.className = "main";
+        $("chat").append(save);
+        scrollDown();
+      } catch (e) {
+        alert("ใส่ลงในโลกไม่ได้\n" + e.message);
+      }
+    };
+    picker.click();
+  });
+}
+
+function showPreview(code, lang) {
+  let page = code;
+  if (lang === "js" || lang === "javascript") {
+    page = '<meta charset="utf-8"><pre id="o" style="white-space:pre-wrap"></pre><script>' +
+      'const w=(...a)=>document.getElementById("o").textContent+=a.map(x=>typeof x==="object"?JSON.stringify(x):String(x)).join(" ")+"\\n";' +
+      'console.log=console.error=console.warn=w;onerror=m=>w("error: "+m);<\/script><script>' +
+      code.replace(/<\/script/gi, "<\\/script") + "<\/script>";
+  }
+  const frame = document.createElement("iframe");
+  // ไม่มี allow-same-origin: โค้ดตัวอย่างอ่าน API key ของหน้านี้ไม่ได้
+  frame.setAttribute("sandbox", "allow-scripts allow-modals allow-forms");
+  frame.srcdoc = page;
+  $("frameBox").replaceChildren(frame);
+  $("preview").hidden = false;
+}
+
+function codeBlock(code, lang, path) {
+  const box = el("div", "code"), bar = el("div", "bar"), pre = el("pre");
+  bar.append(el("span", "", path || lang || "โค้ด"), button("ก็อป", b => copy(code, b)),
+    button("⬇ โหลด", () => download(code, lang, path)));
+  const isPage = lang === "html" || /^\s*(<!doctype html|<html)/i.test(code);
+  if (isPage || lang === "js" || lang === "javascript") {
+    bar.append(button("▶ ดูผล", () => showPreview(code, isPage ? "html" : lang)));
+  }
+  pre.textContent = code;
+  box.append(bar, pre);
+  return box;
+}
+
+// อ่านพาธไฟล์ได้หลายแบบ เพราะ AI บางตัวไม่เขียนตามรูปแบบ
+const PATH_LABEL = /^[\s#>*_`"'-]*(?:(?:file|path|ไฟล์)\s*[=:]\s*)?[*_`"'\s]*((?:RP|BP)\/[^\s`*"'<>]+\.[a-z0-9]+)[\s*_`"':]*$/i;
+const COMMENT_PATH = /^\s*(?:\/\/|#|<!--|\/\*)\s*(?:file\s*[=:]\s*)?((?:RP|BP)\/[^\s*<>]+\.[a-z0-9]+)\s*(?:-->|\*\/)?\s*$/i;
+
+function parseReply(content) {
+  const parts = [];
+  let lines = [], lang = null, path = "", label = "";
+  const flush = () => {
+    if (lang !== null) {
+      const first = (lines[0] || "").match(COMMENT_PATH);
+      if (first) { path = path || first[1]; lines.shift(); }
+      parts.push({code: lines.join("\n"), lang, path});
+    } else {
+      // ลบเครื่องหมาย markdown ที่ทำให้ข้อความดูรก
+      const text = lines.filter(l => !/^\s*(-{3,}|\*{3,})\s*$/.test(l))
+        .map(l => l.replace(/^\s*(#{1,6}|>)\s*/, "").replace(/\*\*|`/g, "")).join("\n").trim();
+      if (text) parts.push({text});
+    }
+    lines = [];
+  };
+  for (const line of content.split("\n")) {
+    const fence = line.match(/^\s*```(.*)$/);
+    if (fence && lang === null) {
+      flush();
+      const info = fence[1].trim();
+      const found = info.match(/file\s*[=:]\s*["'`]?([^\s"'`*]+)/i) || info.match(/((?:RP|BP)\/[^\s"'`*]+)/i);
+      lang = (info.match(/^[\w+#.-]+(?=\s|$)/) || [""])[0].toLowerCase();
+      path = found ? found[1] : label;
+      label = "";
+    } else if (fence && !fence[1].trim()) { flush(); lang = null; path = ""; }
+    else if (lang === null && PATH_LABEL.test(line)) label = line.match(PATH_LABEL)[1];
+    else {
+      if (lang === null && line.trim() && !/^\s*-{3,}\s*$/.test(line)) label = "";
+      lines.push(line);
+    }
+  }
+  flush();
+  return parts;
+}
+
+function render(box, content) {
+  const files = [], others = [];   // โค้ดทั้งหมดถูกพับซ่อนไว้
+  for (const part of parseReply(content)) {
+    if (part.text !== undefined) box.append(el("div", "text", part.text));
+    else if (part.path) files.push({path: part.path, code: part.code});
+    else others.push(part);
+  }
+  for (const part of others) {
+    const isPage = part.lang === "html" || /^\s*(<!doctype html|<html)/i.test(part.code);
+    if (isPage || part.lang === "js" || part.lang === "javascript") {
+      const show = button("▶ ดูผล", () => showPreview(part.code, isPage ? "html" : part.lang));
+      show.className = "main";
+      box.append(show);
+    }
+  }
+  const hide = (label, blocks) => {
+    const details = el("details");
+    details.append(el("summary", "", label), ...blocks);
+    box.append(details);
+  };
+  if (files.length) hide("📄 เตรียมไฟล์แล้ว " + files.length + " ไฟล์ (กดถ้าอยากดูโค้ด)",
+    files.map(file => codeBlock(file.code, file.path.split(".").pop().toLowerCase(), file.path)));
+  if (others.length) hide("📄 มีโค้ด " + others.length + " ชุด (กดถ้าอยากดู)",
+    others.map(part => codeBlock(part.code, part.lang)));
+  return files;
+}
+
+// ระหว่างรอคำตอบ แสดงเฉพาะข้อความ ไม่แสดงโค้ด
+function hideCode(partial) {
+  const parts = parseReply(partial);
+  return parts.map(p => p.text !== undefined ? p.text : "⏳ กำลังเขียนไฟล์ " + (p.path || "") + "...").join("\n") || "กำลังคิด...";
+}
+
+// ตรวจว่าคำตอบทำแพ็กได้จริงไหม คืนค่าว่างถ้าไม่มีปัญหา
+async function packProblem(content, wantsPack) {
+  const parts = parseReply(content);
+  const files = parts.filter(p => p.path);
+  if (!files.length) return wantsPack && parts.some(p => p.code !== undefined)
+    ? "โค้ดไม่มีพาธ RP/ หรือ BP/ ในบรรทัดเปิดบล็อก" : "";
+  try { await buildPack(files, "check"); return ""; }
+  catch (e) { return e.message; }
+}
+
+const ERRORS = {
+  401: "key ไม่ถูกต้องหรือหมดอายุ กด 'ตั้งค่า' แล้ววางใหม่",
+  402: "บัญชีหรือ key ติดเรื่องเครดิต ตรวจสอบในเว็บ OpenRouter",
+  429: "ใช้ถี่เกินไปหรือครบโควตาฟรี รอสักพักแล้วลองใหม่"
+};
+
+// ลองโมเดลฟรีตัวที่เก่งก่อน ถ้าใช้ไม่ได้ค่อยให้ OpenRouter เลือกให้
+// รายชื่อโมเดลฟรีเปลี่ยนได้ ดูล่าสุดที่ openrouter.ai/collections/free-models
+const MODELS = ["google/gemma-4-31b-it:free", "nvidia/nemotron-3-ultra-550b-a55b:free", "google/gemma-4-26b-a4b-it:free"];
+
+// รับคำตอบแบบทยอยส่ง (stream) จะได้เห็นข้อความทันที
+async function ask(messages, signal, onText) {
+  const send = choice => fetch("https://openrouter.ai/api/v1/chat/completions", {
+    method: "POST", signal,
+    headers: {"Authorization": "Bearer " + apiKey, "Content-Type": "application/json"},
+    body: JSON.stringify({...choice, messages, stream: true})
+  });
+  let res = await send({models: MODELS});
+  if (!res.ok && res.status !== 401 && res.status !== 402) res = await send({model: "openrouter/free"});
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(ERRORS[res.status] || data.error?.message || "AI ไม่ได้ตอบ ลองส่งอีกครั้ง (" + res.status + ")");
+  }
+  const reader = res.body.getReader(), decoder = new TextDecoder();
+  let buffer = "", content = "", model = "", done = false;
+  while (!done) {
+    const chunk = await reader.read();
+    buffer += chunk.done ? "\n" : decoder.decode(chunk.value, {stream: true});
+    const lines = buffer.split("\n");
+    buffer = lines.pop();
+    for (const line of lines) {
+      if (!line.startsWith("data:")) continue;
+      const raw = line.slice(5).trim();
+      if (raw === "[DONE]") { done = true; break; }
+      const data = JSON.parse(raw);
+      if (data.error) throw new Error(data.error.message || "AI หยุดตอบกลางทาง ลองใหม่อีกครั้ง");
+      model = data.model || model;
+      const piece = data.choices?.[0]?.delta?.content;
+      if (piece) { content += piece; onText(content); }
+    }
+    if (chunk.done) break;
+  }
+  if (!content) throw new Error("AI ไม่ได้ตอบ ลองส่งอีกครั้ง");
+  if (!done) content += "\n\n(การเชื่อมต่อจบก่อนกำหนด คำตอบอาจไม่ครบ)";
+  return {content, model};
+}
+
+$("form").onsubmit = async event => {
+  event.preventDefault();
+  if (controller) { controller.abort(); return; }
+  const typed = $("input").value.trim();
+  if (!typed && !attached.length) return;
+  const text = typed || "ช่วยดูไฟล์นี้ให้หน่อย";
+  const sending = [...attached];
+  if (!apiKey) { $("setup").hidden = false; $("key").focus(); return; }
+
+  const mine = addMessage("user");
+  render(mine, text);
+  for (const file of sending) mine.append(el("div", "meta", "📎 " + file.name));
+  $("input").value = "";
+  const waiting = addMessage("");
+  waiting.textContent = "กำลังคิด...";
+  scrollDown();
+  stopSpeaking();
+  const current = controller = new AbortController();
+  $("send").textContent = "หยุด";
+  const question = {role: "user", content: text + sending.map(file =>
+    '\n\n<file name="' + file.name + '">\n' + file.text + '\n</file>').join("")};
+  try {
+    const messages = [SYSTEM, ...history.slice(-10), question];
+    const onText = partial => {
+      const chat = $("chat");
+      const atBottom = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 60;
+      waiting.classList.add("text");
+      waiting.textContent = hideCode(partial);
+      if (atBottom) scrollDown();
+    };
+    const wantsPack = /แพ็[กค]|mc ?pack|mcaddon|add-?on|แอดออน|resource ?pack|เข้าเกม/i.test(text);
+    let reply = await ask(messages, current.signal, onText);
+    let problem = await packProblem(reply.content, wantsPack);
+    if (problem) {   // ให้ AI แก้เองหนึ่งรอบ
+      waiting.textContent = "ไฟล์ยังไม่ถูกต้อง กำลังให้ AI แก้...";
+      reply = await ask([...messages, {role: "assistant", content: reply.content}, {role: "user", content:
+        "ไฟล์ที่ส่งมาสร้างแพ็กไม่ได้ เพราะ:\n" + problem + "\nส่งใหม่ครบทุกไฟล์ บรรทัดเปิดบล็อกต้องเป็นแบบ ```json file=RP/... และต้องมีไฟล์ที่ทำให้เห็นผลในเกม"}],
+        current.signal, onText);
+      problem = await packProblem(reply.content, wantsPack);
+    }
+    history.push(question, {role: "assistant", content: reply.content});
+    attached = attached.filter(x => !sending.includes(x));
+    showFiles();
+    waiting.classList.remove("text");
+    waiting.textContent = "";
+    const packFiles = render(waiting, reply.content);
+    if (problem) {
+      waiting.append(el("div", "text error-note", "⚠️ ครั้งนี้ยังสร้างแพ็กไม่ได้ครับ ลองบอกให้ละเอียดขึ้นว่าอยากเห็นอะไรในเกม แล้วส่งใหม่\n(" + problem + ")"));
+    } else if (packFiles.length) waiting.append(packButton(packFiles), worldButton(packFiles));
+    if (reply.model) waiting.append(el("div", "meta", "โมเดล: " + reply.model));
+    waiting.append(speakButton(waiting));
+    waiting.scrollIntoView({block: "start"});
+  } catch (e) {
+    waiting.classList.remove("text");
+    waiting.classList.add("error");
+    waiting.textContent = e.name === "AbortError" ? "หยุดแล้ว" :
+      e instanceof TypeError ? "เชื่อมต่อไม่ได้ ตรวจอินเทอร์เน็ตแล้วลองใหม่" : e.message;
+    if (!$("input").value) $("input").value = typed;
+    scrollDown();
+  } finally {
+    controller = null;
+    $("send").textContent = "ส่ง";
+  }
+};
+
+$("saveBtn").onclick = () => {
+  apiKey = $("key").value.trim();
+  if (!apiKey) { store.set(""); return; }
+  const ok = store.set($("remember").checked ? apiKey : "");
+  if (!ok && $("remember").checked) alert("เบราว์เซอร์นี้จำ key ไม่ได้ ใช้ได้จนกว่าจะปิดหน้า");
+  $("setup").hidden = true;
+};
+$("attach").onclick = () => $("picker").click();
+$("picker").onchange = async () => { await addFiles([...$("picker").files]); $("picker").value = ""; };
+$("rate").value = pref.get("rate") || "1.1";
+const showRate = () => $("rateText").textContent = Number($("rate").value).toFixed(1) + "x";
+showRate();
+$("rate").oninput = () => { showRate(); pref.set("rate", $("rate").value); };
+listVoices();
+if (synth) synth.onvoiceschanged = listVoices;  // บางเครื่องโหลดรายการเสียงช้า
+$("voiceSelect").onchange = () => { pref.set("voice2", $("voiceSelect").value); showPitch(); };
+$("pitch").oninput = () => { pref.set("pitch", $("pitch").value); showPitch(); };
+$("testVoice").dataset.label = "🔊 ลองฟัง";
+$("testVoice").onclick = () => speaking === $("testVoice") ? stopSpeaking() :
+  speak("สวัสดีครับน้อง วันนี้อยากให้ช่วยเขียนโค้ดอะไรครับ", $("testVoice"));
+$("keyBtn").onclick = () => $("setup").hidden = !$("setup").hidden;
+$("newBtn").onclick = () => {
+  if (controller) controller.abort();
+  stopSpeaking();
+  history = [];
+  attached = [];
+  showFiles();
+  $("chat").replaceChildren(el("div", "msg", "เริ่มแชทใหม่แล้วครับ"));
+};
+$("closeBtn").onclick = () => { $("preview").hidden = true; $("frameBox").replaceChildren(); };
+</script>
+</body>
+</html>
