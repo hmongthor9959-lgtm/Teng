@@ -72,7 +72,16 @@ select{flex:1;min-width:0;font:inherit;background:var(--card);color:var(--text);
 
 <script>
 const $ = id => document.getElementById(id);
-const SYSTEM = {role: "system", content: "คุณคือ น้อง AI ผู้ช่วยเขียนโค้ด ตอบภาษาไทย ตอบกระชับ ตรงคำถาม เข้าใจง่าย ใส่โค้ดในบล็อก ``` พร้อมชื่อภาษา ถ้าทำหน้าเว็บให้รวม HTML CSS JavaScript เป็นไฟล์เดียว คุณรันคำสั่งไม่ได้ อย่าอ้างว่าทดสอบแล้ว"};
+const SYSTEM = {role: "system", content: `คุณคือ น้อง AI ผู้ช่วยเขียนโค้ด ตอบภาษาไทย ตอบกระชับ ใส่โค้ดในบล็อก \`\`\` พร้อมชื่อภาษา ถ้าทำหน้าเว็บให้รวม HTML CSS JavaScript เป็นไฟล์เดียว คุณรันคำสั่งไม่ได้ อย่าอ้างว่าทดสอบแล้ว
+เรื่อง Minecraft ให้ถือว่าเป็น Bedrock Edition บนมือถือเสมอ ห้ามใช้ pack.mcmeta หรือโฟลเดอร์ assets/ ซึ่งเป็นของ Java
+เมื่อผู้ใช้ขอสร้างแพ็กหรือแอดออน ให้ส่งทุกไฟล์เป็นบล็อกโค้ดที่ระบุพาธในบรรทัดเปิด เช่น
+\`\`\`json file=RP/texts/languages.json
+\`\`\`javascript file=BP/scripts/main.js
+- ขึ้นต้นพาธด้วย RP/ (resource pack) หรือ BP/ (behavior pack) ถ้าผู้ใช้ขอ resource pack ล้วน ห้ามมี BP/
+- ไม่ต้องเขียน manifest.json และ pack_icon.png ระบบสร้างให้
+- รูปภาพ: เขียนเป็น SVG ครบทั้งรูปในบล็อก \`\`\`svg file=RP/textures/....png ระบบจะแปลงเป็น PNG ใช้รูปทรงง่าย ๆ แบบพิกเซล ห้ามอ้างไฟล์ภายนอก
+- แต่ง hotbar: RP/textures/ui/hotbar_slot.png (20x22 ระบบคัดลอกให้ครบ 9 ช่อง), RP/textures/ui/selected_hotbar_slot.png (24x24), RP/textures/ui/hotbar_start_cap.png และ hotbar_end_cap.png (1x22)
+- เวลาแก้ไข ให้ส่งไฟล์ของแพ็กใหม่ครบทุกไฟล์`};
 const KEY_NAME = "nong-ai-key";
 let history = [], controller = null, apiKey = "", attached = [];
 const MAX_FILES_SIZE = 150000;  // รวมทุกไฟล์ (ไบต์)
@@ -112,18 +121,23 @@ async function copy(text, b) {
   setTimeout(() => b.textContent = "ก็อป", 2000);
 }
 
-function download(code, lang) {
-  const ext = /^\s*(<!doctype html|<html)/i.test(code) ? "html" : EXT[lang] || "txt";
-  const base = ext === "html" ? "page" : "code";  // ไม่ใช้ index.html กันทับเว็บเดิม
-  const name = prompt("ตั้งชื่อไฟล์", base + "." + ext);
-  if (!name || !name.trim()) return;
+function saveBlob(blob, name) {
   const link = document.createElement("a");
-  link.href = URL.createObjectURL(new Blob([code], {type: "application/octet-stream"}));
-  link.download = name.trim();
+  link.href = URL.createObjectURL(blob);
+  link.download = name;
   document.body.append(link);
   link.click();
   link.remove();
   setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+}
+
+function download(code, lang, path) {
+  const ext = /^\s*(<!doctype html|<html)/i.test(code) ? "html" : EXT[lang] || "txt";
+  const base = ext === "html" ? "page" : "code";  // ไม่ใช้ index.html กันทับเว็บเดิม
+  const suggested = path ? path.split("/").pop().replace(/\.png$/i, ".svg") : base + "." + ext;
+  const name = prompt("ตั้งชื่อไฟล์", suggested);
+  if (!name || !name.trim()) return;
+  saveBlob(new Blob([code], {type: "application/octet-stream"}), name.trim());
 }
 
 function showFiles() {
@@ -204,6 +218,225 @@ function speakButton(box) {
   return button("🔊 ฟัง", b => speaking === b ? stopSpeaking() : speak(text, b));
 }
 
+// ---------- สร้างไฟล์ .mcpack / .mcaddon ----------
+const CRC_TABLE = Array.from({length: 256}, (_, n) => {
+  for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1;
+  return n >>> 0;
+});
+function crc32(bytes) {
+  let c = 0xffffffff;
+  for (const b of bytes) c = CRC_TABLE[(c ^ b) & 255] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+function makeZip(files) {   // files: Map(path -> Uint8Array) เก็บแบบไม่บีบอัด
+  const parts = [], central = [];
+  let offset = 0;
+  const record = fields => {
+    const view = new DataView(new ArrayBuffer(fields.reduce((n, f) => n + f[0], 0)));
+    let at = 0;
+    for (const [size, value] of fields) {
+      size === 4 ? view.setUint32(at, value, true) : view.setUint16(at, value, true);
+      at += size;
+    }
+    return new Uint8Array(view.buffer);
+  };
+  for (const [path, entry] of files) {
+    const stored = entry instanceof Uint8Array;
+    const data = stored ? entry : entry.raw;
+    const name = new TextEncoder().encode(path);
+    const common = [[2,20],[2,0x800],[2,stored ? 0 : entry.method],[2,0],[2,33],[4,stored ? crc32(data) : entry.crc],
+      [4,data.length],[4,stored ? data.length : entry.size],[2,name.length],[2,0]];
+    const local = record([[4,0x04034b50], ...common]);
+    central.push(record([[4,0x02014b50],[2,20], ...common, [2,0],[2,0],[2,0],[4,0],[4,offset]]), name);
+    parts.push(local, name, data);
+    offset += local.length + name.length + data.length;
+  }
+  const size = central.reduce((n, p) => n + p.length, 0);
+  const end = record([[4,0x06054b50],[2,0],[2,0],[2,files.size],[2,files.size],[4,size],[4,offset],[2,0]]);
+  return new Blob([...parts, ...central, end], {type: "application/octet-stream"});
+}
+
+const canvasBytes = canvas => new Promise((ok, fail) => canvas.toBlob(
+  async blob => blob ? ok(new Uint8Array(await blob.arrayBuffer())) : fail(new Error("สร้างรูปไม่ได้")), "image/png"));
+
+async function svgToPng(svg, fixed) {
+  const doc = new DOMParser().parseFromString(svg, "image/svg+xml");
+  const root = doc.documentElement;
+  if (root.nodeName !== "svg" || doc.querySelector("parsererror")) throw new Error("โค้ด SVG ผิด");
+  const box = (root.getAttribute("viewBox") || "").trim().split(/[\s,]+/).map(Number);
+  const side = (attr, i) => Math.min(512, Math.round(parseFloat(root.getAttribute(attr)) || box[i] || 64));
+  const [width, height] = fixed || [side("width", 2), side("height", 3)];
+  if (!root.getAttribute("viewBox")) root.setAttribute("viewBox", "0 0 " + side("width", 2) + " " + side("height", 3));
+  root.setAttribute("width", width);
+  root.setAttribute("height", height);
+  const image = new Image();
+  image.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(new XMLSerializer().serializeToString(root));
+  await image.decode();
+  const canvas = Object.assign(document.createElement("canvas"), {width, height});
+  canvas.getContext("2d").drawImage(image, 0, 0, width, height);
+  return canvasBytes(canvas);
+}
+
+async function iconPng() {
+  const canvas = Object.assign(document.createElement("canvas"), {width: 64, height: 64});
+  const g = canvas.getContext("2d");
+  g.fillStyle = "#23483a"; g.fillRect(0, 0, 64, 64);
+  g.fillStyle = "#7ee787"; g.fillRect(16, 16, 32, 32);
+  return canvasBytes(canvas);
+}
+
+const uuid = () => crypto.randomUUID ? crypto.randomUUID() :
+  "10000000-1000-4000-8000-100000000000".replace(/[018]/g, c => (c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> c / 4).toString(16));
+
+// ขนาดรูป UI ของ Bedrock
+const UI_SIZES = {"textures/ui/hotbar_slot.png": [20, 22], "textures/ui/selected_hotbar_slot.png": [24, 24],
+  "textures/ui/hotbar_start_cap.png": [1, 22], "textures/ui/hotbar_end_cap.png": [1, 22]};
+for (let i = 0; i < 9; i++) UI_SIZES["textures/ui/hotbar_" + i + ".png"] = [20, 22];
+
+async function buildPack(list, name) {
+  const packs = {RP: new Map(), BP: new Map()}, problems = [];
+  for (const file of list) {
+    let path = file.path.replace(/\\/g, "/").replace(/^(\.\/|\/)+/, "");
+    let type = "RP";
+    const prefix = path.match(/^(RP|BP)\//i);
+    if (prefix) { type = prefix[1].toUpperCase(); path = path.slice(3); }
+    if (!path || path.split("/").includes("..")) { problems.push(file.path + ": ชื่อไฟล์ไม่ถูกต้อง"); continue; }
+    if (path === "manifest.json") continue;   // หน้าเว็บสร้างให้เอง จะได้ UUID ถูกต้อง
+    try {
+      let data;
+      if (/\.(png|jpg|tga|ogg|fsb|wav)$/i.test(path)) {
+        if (!/\.png$/i.test(path) || !file.code.includes("<svg")) throw new Error("สร้างได้เฉพาะรูป PNG จากโค้ด SVG");
+        data = await svgToPng(file.code.slice(file.code.indexOf("<svg")), UI_SIZES[path]);
+      } else {
+        if (/\.json$/i.test(path)) {
+          try { JSON.parse(file.code.replace(/("(?:\\.|[^"\\])*")|\/\/.*|\/\*[\s\S]*?\*\//g, (m, s) => s || "")); }
+          catch { throw new Error("JSON ผิดรูปแบบ"); }
+        }
+        data = new TextEncoder().encode(file.code);
+      }
+      if (type === "RP" && path === "textures/ui/hotbar_slot.png") {
+        for (let i = 0; i < 9; i++) packs.RP.set("textures/ui/hotbar_" + i + ".png", data);
+      } else packs[type].set(path, data);
+    } catch (e) { problems.push(file.path + ": " + e.message); }
+  }
+  if (problems.length) throw new Error(problems.join("\n"));
+  const types = Object.keys(packs).filter(t => packs[t].size);
+  if (!types.length) throw new Error("ไม่มีไฟล์สำหรับใส่ในแพ็ก");
+
+  const ids = {RP: uuid(), BP: uuid()}, icon = await iconPng(), all = new Map();
+  for (const type of types) {
+    const files = packs[type];
+    const manifest = {format_version: 2,
+      header: {name: name + (types.length > 1 ? " " + type : ""), description: "สร้างด้วย น้อง AI",
+        uuid: ids[type], version: [1, 0, 0], min_engine_version: [1, 21, 0]},
+      modules: [{type: type === "RP" ? "resources" : "data", uuid: uuid(), version: [1, 0, 0]}]};
+    const deps = [];
+    if (type === "BP" && packs.RP.size) deps.push({uuid: ids.RP, version: [1, 0, 0]});
+    if (type === "BP" && files.has("scripts/main.js")) {
+      manifest.modules.push({type: "script", language: "javascript", entry: "scripts/main.js", uuid: uuid(), version: [1, 0, 0]});
+      deps.push({module_name: "@minecraft/server", version: "2.0.0"});
+    }
+    if (deps.length) manifest.dependencies = deps;
+    files.set("manifest.json", new TextEncoder().encode(JSON.stringify(manifest, null, 2)));
+    if (!files.has("pack_icon.png")) files.set("pack_icon.png", icon);
+    for (const [path, data] of files) all.set((types.length > 1 ? type + "/" : "") + path, data);
+  }
+  return {blob: makeZip(all), ext: types.length > 1 ? ".mcaddon" : ".mcpack", packs, types, ids};
+}
+
+function packButton(files) {
+  const b = button("📦 โหลดไฟล์เข้าเกม (" + files.length + " ไฟล์)", async () => {
+    const typed = prompt("ตั้งชื่อแพ็ก", "NongPack");
+    if (!typed) return;
+    const name = typed.replace(/[\\/:*?"<>|]/g, "").trim() || "NongPack";
+    b.disabled = true;
+    try {
+      const pack = await buildPack(files, name);
+      saveBlob(pack.blob, name + pack.ext);
+    } catch (e) {
+      alert("สร้างไฟล์ไม่ได้\n" + e.message + "\n\nลองสั่ง AI ว่า: ช่วยแก้ไฟล์ที่ผิด แล้วส่งทุกไฟล์ใหม่");
+    } finally { b.disabled = false; }
+  });
+  b.className = "main";
+  return b;
+}
+
+// ---------- ใส่แพ็กลงในโลก .mcworld ----------
+function readZip(bytes) {   // อ่านสารบัญ zip โดยคงข้อมูลที่บีบอัดไว้ตามเดิม
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
+  let end = bytes.length - 22;
+  while (end >= 0 && view.getUint32(end, true) !== 0x06054b50) end--;
+  if (end < 0) throw new Error("ไฟล์นี้ไม่ใช่ .mcworld");
+  const count = view.getUint16(end + 10, true);
+  let at = view.getUint32(end + 16, true);
+  if (count === 0xffff || at === 0xffffffff) throw new Error("โลกใหญ่เกินไป");
+  const files = new Map();
+  for (let i = 0; i < count; i++) {
+    const nameLength = view.getUint16(at + 28, true), local = view.getUint32(at + 42, true);
+    const length = view.getUint32(at + 20, true);
+    const name = new TextDecoder().decode(bytes.subarray(at + 46, at + 46 + nameLength));
+    const start = local + 30 + view.getUint16(local + 26, true) + view.getUint16(local + 28, true);
+    files.set(name, {raw: bytes.subarray(start, start + length), method: view.getUint16(at + 10, true),
+      crc: view.getUint32(at + 16, true), size: view.getUint32(at + 24, true)});
+    at += 46 + nameLength + view.getUint16(at + 30, true) + view.getUint16(at + 32, true);
+  }
+  return files;
+}
+
+async function entryText(entry) {
+  if (entry.method === 0) return new TextDecoder().decode(entry.raw);
+  const stream = new Blob([entry.raw]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
+  return new Response(stream).text();
+}
+
+async function addToWorld(worldFile, list, name) {
+  if (worldFile.size > 150e6) throw new Error("โลกใหญ่เกินไป (ไม่เกิน 150 MB)");
+  const world = readZip(new Uint8Array(await worldFile.arrayBuffer()));
+  const level = [...world.keys()].filter(k => k === "level.dat" || k.endsWith("/level.dat"))
+    .sort((a, b) => a.length - b.length)[0];
+  if (level === undefined) throw new Error("ไม่พบ level.dat เลือกไฟล์โลกที่ส่งออกจากเกม");
+  const root = level.slice(0, -"level.dat".length);
+  const pack = await buildPack(list, name);
+  for (const type of pack.types) {
+    const kind = type === "RP" ? "resource" : "behavior";
+    const folder = root + kind + "_packs/" + name + "_" + pack.ids[type].slice(0, 8) + "/";
+    for (const [path, data] of pack.packs[type]) world.set(folder + path, data);
+    const listName = root + "world_" + kind + "_packs.json";
+    let active = [];
+    if (world.has(listName)) {
+      try { active = JSON.parse(await entryText(world.get(listName))); }
+      catch { throw new Error("อ่านรายการแพ็กเดิมของโลกไม่ได้"); }
+    }
+    active.unshift({pack_id: pack.ids[type], version: [1, 0, 0]});
+    world.set(listName, new TextEncoder().encode(JSON.stringify(active, null, 2)));
+  }
+  return makeZip(world);
+}
+
+function worldButton(files) {
+  return button("🌍 ใส่ลงในโลก (.mcworld)", () => {
+    const picker = Object.assign(document.createElement("input"), {type: "file", hidden: true});
+    document.body.append(picker);
+    picker.onchange = async () => {
+      const file = picker.files[0];
+      picker.remove();
+      if (!file) return;
+      try {
+        const world = await addToWorld(file, files, "NongPack");
+        // ต้องกดอีกครั้ง เพราะบางเบราว์เซอร์ไม่ยอมดาวน์โหลดหลังเลือกไฟล์
+        const save = button("⬇ บันทึกโลกใหม่", () =>
+          saveBlob(world, file.name.replace(/(\.mcworld|\.zip)?$/i, "") + "-nong.mcworld"));
+        save.className = "main";
+        $("chat").append(save);
+        scrollDown();
+      } catch (e) {
+        alert("ใส่ลงในโลกไม่ได้\n" + e.message);
+      }
+    };
+    picker.click();
+  });
+}
+
 function showPreview(code, lang) {
   let page = code;
   if (lang === "js" || lang === "javascript") {
@@ -220,10 +453,10 @@ function showPreview(code, lang) {
   $("preview").hidden = false;
 }
 
-function codeBlock(code, lang) {
+function codeBlock(code, lang, path) {
   const box = el("div", "code"), bar = el("div", "bar"), pre = el("pre");
-  bar.append(el("span", "", lang || "โค้ด"), button("ก็อป", b => copy(code, b)),
-    button("⬇ โหลด", () => download(code, lang)));
+  bar.append(el("span", "", path || lang || "โค้ด"), button("ก็อป", b => copy(code, b)),
+    button("⬇ โหลด", () => download(code, lang, path)));
   const isPage = lang === "html" || /^\s*(<!doctype html|<html)/i.test(code);
   if (isPage || lang === "js" || lang === "javascript") {
     bar.append(button("▶ ดูผล", () => showPreview(code, isPage ? "html" : lang)));
@@ -234,20 +467,25 @@ function codeBlock(code, lang) {
 }
 
 function render(box, content) {
-  let lines = [], lang = null;   // lang === null คือกำลังอยู่นอกบล็อกโค้ด
+  let lines = [], lang = null, path = "";
+  const files = [];   // ไฟล์ของแพ็ก (lang === null คือกำลังอยู่นอกบล็อกโค้ด)
   const flush = () => {
     const text = lines.join("\n");
-    if (lang !== null) box.append(codeBlock(text, lang));
+    if (lang !== null) {
+      box.append(codeBlock(text, lang, path));
+      if (path) files.push({path, code: text});
+    }
     else if (text.trim()) box.append(el("div", "text", text.trim()));
     lines = [];
   };
   for (const line of content.split("\n")) {
-    const fence = line.match(/^\s*```\s*([\w+#.-]*)\s*$/);
-    if (fence && lang === null) { flush(); lang = fence[1].toLowerCase(); }
-    else if (fence && !fence[1]) { flush(); lang = null; }
+    const fence = line.match(/^\s*```\s*([\w+#.-]*?)\s*(?:file=["'`]?([^\s"'`]+)["'`]?)?\s*$/);
+    if (fence && lang === null) { flush(); lang = fence[1].toLowerCase(); path = fence[2] || ""; }
+    else if (fence && !fence[1] && !fence[2]) { flush(); lang = null; path = ""; }
     else lines.push(line);
   }
   flush();
+  return files;
 }
 
 const ERRORS = {
@@ -325,7 +563,8 @@ $("form").onsubmit = async event => {
     showFiles();
     waiting.classList.remove("text");
     waiting.textContent = "";
-    render(waiting, reply.content);
+    const packFiles = render(waiting, reply.content);
+    if (packFiles.length) waiting.append(packButton(packFiles), worldButton(packFiles));
     if (reply.model) waiting.append(el("div", "meta", "โมเดล: " + reply.model));
     if (synth) {
       const listen = speakButton(waiting);
