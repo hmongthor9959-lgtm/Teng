@@ -24,6 +24,8 @@ input,textarea{font:inherit;width:100%;background:var(--card);color:var(--text);
 .error{border:1px solid #ff7b72}
 .text{white-space:pre-wrap}
 .meta{color:var(--dim);font-size:12px}
+details{margin:8px 0}
+summary{color:var(--dim);font-size:14px}
 .code{border:1px solid var(--line);border-radius:10px;margin:8px 0;overflow:hidden}
 .bar{display:flex;gap:8px;align-items:center;padding:6px 8px;background:#0b0f14}
 .bar span{flex:1;color:var(--dim);font-size:13px}
@@ -41,7 +43,7 @@ select{flex:1;min-width:0;font:inherit;background:var(--card);color:var(--text);
 </style>
 </head>
 <body>
-<header><b>🤖 น้อง AI</b><button id="voiceBtn" type="button" aria-label="อ่านออกเสียงอัตโนมัติ">🔇</button><button id="keyBtn">ตั้งค่า</button><button id="newBtn">แชทใหม่</button></header>
+<header><b>🤖 น้อง AI</b><button id="keyBtn">ตั้งค่า</button><button id="newBtn">แชทใหม่</button></header>
 
 <section id="setup">
   <input id="key" type="password" placeholder="วาง API key (sk-or-...)" autocomplete="off" autocapitalize="off">
@@ -81,7 +83,11 @@ const SYSTEM = {role: "system", content: `คุณคือ น้อง AI ผ
 - ไม่ต้องเขียน manifest.json และ pack_icon.png ระบบสร้างให้
 - รูปภาพ: เขียนเป็น SVG ครบทั้งรูปในบล็อก \`\`\`svg file=RP/textures/....png ระบบจะแปลงเป็น PNG ใช้รูปทรงง่าย ๆ แบบพิกเซล ห้ามอ้างไฟล์ภายนอก
 - แต่ง hotbar: RP/textures/ui/hotbar_slot.png (20x22 ระบบคัดลอกให้ครบ 9 ช่อง), RP/textures/ui/selected_hotbar_slot.png (24x24), RP/textures/ui/hotbar_start_cap.png และ hotbar_end_cap.png (1x22)
-- เวลาแก้ไข ให้ส่งไฟล์ของแพ็กใหม่ครบทุกไฟล์`};
+- เวลาแก้ไข ให้ส่งไฟล์ของแพ็กใหม่ครบทุกไฟล์
+- ผู้ใช้ไม่เห็นโค้ด อย่าอธิบายโค้ด บอกสั้น ๆ ไม่เกิน 3 บรรทัดว่าในเกมจะเห็นหรือทำอะไรได้
+- แพ็กต้องมีผลที่เห็นได้จริงในเกม ห้ามส่งแค่โครงเปล่าหรือ console.log ถ้าคำขอไม่ชัดว่าอยากได้อะไร ให้ถามก่อน ยังไม่ต้องส่งไฟล์
+- ไฟล์ภาษาใช้ RP/texts/en_US.lang รูปแบบ key=value บรรทัดละคู่
+- สคริปต์อยู่ที่ BP/scripts/main.js เริ่มด้วย import { world, system } from "@minecraft/server"; ใช้เฉพาะ API รุ่น stable`};
 const KEY_NAME = "nong-ai-key";
 let history = [], controller = null, apiKey = "", attached = [];
 const MAX_FILES_SIZE = 150000;  // รวมทุกไฟล์ (ไบต์)
@@ -187,7 +193,7 @@ function listVoices() {
   const saved = pref.get("voice");
   if (options.some(o => o.value === saved)) $("voiceSelect").value = saved;
 }
-let autoRead = false, speaking = null, utterances = [];
+let speaking = null, utterances = [];
 
 function stopSpeaking() {
   if (speaking) speaking.textContent = "🔊 ฟัง";
@@ -472,8 +478,8 @@ function render(box, content) {
   const flush = () => {
     const text = lines.join("\n");
     if (lang !== null) {
-      box.append(codeBlock(text, lang, path));
-      if (path) files.push({path, code: text});
+      if (path) files.push({path, code: text});   // ไฟล์ของแพ็ก: ซ่อนโค้ดไว้
+      else box.append(codeBlock(text, lang));
     }
     else if (text.trim()) box.append(el("div", "text", text.trim()));
     lines = [];
@@ -485,6 +491,12 @@ function render(box, content) {
     else lines.push(line);
   }
   flush();
+  if (files.length) {
+    const details = el("details");
+    details.append(el("summary", "", "📄 เตรียมไฟล์แล้ว " + files.length + " ไฟล์ (กดถ้าอยากดูโค้ด)"),
+      ...files.map(file => codeBlock(file.code, file.path.split(".").pop().toLowerCase(), file.path)));
+    box.append(details);
+  }
   return files;
 }
 
@@ -555,7 +567,8 @@ $("form").onsubmit = async event => {
       const chat = $("chat");
       const atBottom = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 60;
       waiting.classList.add("text");
-      waiting.textContent = partial;
+      // ระหว่างรอ ไม่แสดงโค้ดของไฟล์แพ็ก
+      waiting.textContent = partial.replace(/```[^\n]*file=["'`]?([^\s"'`]+)[^\n]*(\n[\s\S]*?(\n[ \t]*```|$)|$)/g, "⏳ กำลังสร้างไฟล์ $1");
       if (atBottom) scrollDown();
     });
     history.push(question, {role: "assistant", content: reply.content});
@@ -569,7 +582,6 @@ $("form").onsubmit = async event => {
     if (synth) {
       const listen = speakButton(waiting);
       waiting.append(listen);
-      if (autoRead) listen.click();
     }
     waiting.scrollIntoView({block: "start"});
   } catch (e) {
@@ -598,20 +610,13 @@ $("rate").value = pref.get("rate") || "1.1";
 const showRate = () => $("rateText").textContent = Number($("rate").value).toFixed(1) + "x";
 showRate();
 $("rate").oninput = () => { showRate(); pref.set("rate", $("rate").value); };
-if (!synth) { $("voiceBtn").hidden = true; $("voiceSettings").hidden = true; }
+if (!synth) $("voiceSettings").hidden = true;
 else {
   listVoices();
   synth.onvoiceschanged = listVoices;  // บางเครื่องโหลดรายการเสียงช้า
 }
 $("voiceSelect").onchange = () => pref.set("voice", $("voiceSelect").value);
 $("testVoice").onclick = () => { stopSpeaking(); synth.speak(makeUtterance("สวัสดีครับน้อง วันนี้อยากให้ช่วยเขียนโค้ดอะไรครับ")); };
-$("voiceBtn").onclick = () => {
-  autoRead = !autoRead;
-  $("voiceBtn").textContent = autoRead ? "🔊" : "🔇";
-  stopSpeaking();
-  // iPhone ต้องเริ่มเสียงครั้งแรกจากการกดปุ่ม
-  if (autoRead) synth.speak(makeUtterance("เปิดเสียงแล้วครับ"));
-};
 $("keyBtn").onclick = () => $("setup").hidden = !$("setup").hidden;
 $("newBtn").onclick = () => {
   if (controller) controller.abort();
