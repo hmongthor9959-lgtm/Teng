@@ -35,16 +35,24 @@ textarea{resize:none}
 iframe{flex:1;border:0;background:#fff}
 #files{display:flex;flex-wrap:wrap;gap:6px;padding:8px 14px 0}
 #attach{padding:10px 12px;font-size:20px}
+#setup{max-height:60dvh;overflow-y:auto;flex-shrink:0}
+#voiceSettings{margin-top:10px}
+select{flex:1;min-width:0;font:inherit;background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:6px}
 </style>
 </head>
 <body>
-<header><b>🤖 น้อง AI</b><button id="voiceBtn" type="button" aria-label="อ่านออกเสียงอัตโนมัติ">🔇</button><button id="keyBtn">ตั้งค่า key</button><button id="newBtn">แชทใหม่</button></header>
+<header><b>🤖 น้อง AI</b><button id="voiceBtn" type="button" aria-label="อ่านออกเสียงอัตโนมัติ">🔇</button><button id="keyBtn">ตั้งค่า</button><button id="newBtn">แชทใหม่</button></header>
 
 <section id="setup">
   <input id="key" type="password" placeholder="วาง API key (sk-or-...)" autocomplete="off" autocapitalize="off">
   <label><input id="remember" type="checkbox"> จำ key ไว้ในเบราว์เซอร์เครื่องนี้</label>
   <small>อย่าติ๊กถ้าใช้เครื่องของคนอื่น หรือมีหน้าเว็บที่ไม่ไว้ใจอยู่บนโดเมนเดียวกัน</small>
   <button id="saveBtn" class="main">บันทึก</button>
+  <div id="voiceSettings">
+    <label>เสียง <select id="voiceSelect"></select></label>
+    <label>ความเร็ว <input id="rate" type="range" min="0.8" max="1.8" step="0.1" value="1.1"> <span id="rateText"></span></label>
+    <button id="testVoice" type="button">🔊 ลองฟัง</button>
+  </div>
 </section>
 
 <main id="chat"><div class="msg">สวัสดีครับน้อง อยากให้ช่วยเขียนโค้ดอะไรครับ</div></main>
@@ -64,7 +72,7 @@ iframe{flex:1;border:0;background:#fff}
 
 <script>
 const $ = id => document.getElementById(id);
-const SYSTEM = {role: "system", content: "คุณคือ น้อง AI ผู้ช่วยเขียนโค้ด ตอบภาษาไทย อธิบายสั้นและเข้าใจง่าย ใส่โค้ดในบล็อก ``` พร้อมชื่อภาษา ถ้าทำหน้าเว็บให้รวม HTML CSS JavaScript เป็นไฟล์เดียว คุณรันคำสั่งไม่ได้ อย่าอ้างว่าทดสอบแล้ว"};
+const SYSTEM = {role: "system", content: "คุณคือ น้อง AI ผู้ช่วยเขียนโค้ด ตอบภาษาไทย ตอบกระชับ ตรงคำถาม เข้าใจง่าย ใส่โค้ดในบล็อก ``` พร้อมชื่อภาษา ถ้าทำหน้าเว็บให้รวม HTML CSS JavaScript เป็นไฟล์เดียว คุณรันคำสั่งไม่ได้ อย่าอ้างว่าทดสอบแล้ว"};
 const KEY_NAME = "nong-ai-key";
 let history = [], controller = null, apiKey = "", attached = [];
 const MAX_FILES_SIZE = 150000;  // รวมทุกไฟล์ (ไบต์)
@@ -144,6 +152,27 @@ async function addFiles(list) {
 
 // ---------- อ่านออกเสียง (ใช้เสียงที่มีในเครื่อง ไม่เสียเงิน) ----------
 const synth = window.speechSynthesis;
+const pref = {
+  get(k) { try { return localStorage.getItem("nong-ai-" + k) || ""; } catch { return ""; } },
+  set(k, v) { try { localStorage.setItem("nong-ai-" + k, v); } catch {} }
+};
+function thaiVoices() { return synth.getVoices().filter(v => v.lang.toLowerCase().startsWith("th")); }
+function makeUtterance(text) {
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = "th-TH";
+  u.rate = Number($("rate").value);
+  const voices = thaiVoices();
+  const voice = voices.find(v => v.voiceURI === $("voiceSelect").value) || voices[0];
+  if (voice) u.voice = voice;
+  return u;
+}
+function listVoices() {
+  const options = thaiVoices().map(v => Object.assign(el("option", "", v.name), {value: v.voiceURI}));
+  if (!options.length) options.push(Object.assign(el("option", "", "เสียงไทยของเครื่อง"), {value: ""}));
+  $("voiceSelect").replaceChildren(...options);
+  const saved = pref.get("voice");
+  if (options.some(o => o.value === saved)) $("voiceSelect").value = saved;
+}
 let autoRead = false, speaking = null, utterances = [];
 
 function stopSpeaking() {
@@ -160,13 +189,10 @@ function speak(text, b) {
     || "มีโค้ดให้ดูบนหน้าจอครับ";
   // แบ่งเป็นท่อนสั้น ๆ เพราะบางเบราว์เซอร์หยุดอ่านกลางทางเมื่อข้อความยาว
   const parts = clean.match(/[\s\S]{1,160}(?=\s|$)|[\s\S]{1,160}/g);
-  const voice = synth.getVoices().find(v => v.lang.toLowerCase().startsWith("th"));
   speaking = b;
   b.textContent = "⏹ หยุดอ่าน";
   utterances = parts.map((part, i) => {
-    const u = new SpeechSynthesisUtterance(part.trim());
-    u.lang = "th-TH";
-    if (voice) u.voice = voice;
+    const u = makeUtterance(part.trim());
     if (i === parts.length - 1) u.onend = () => { if (utterances.includes(u)) stopSpeaking(); };
     return u;
   });
@@ -225,23 +251,44 @@ function render(box, content) {
 }
 
 const ERRORS = {
-  401: "key ไม่ถูกต้องหรือหมดอายุ กด 'ตั้งค่า key' แล้ววางใหม่",
+  401: "key ไม่ถูกต้องหรือหมดอายุ กด 'ตั้งค่า' แล้ววางใหม่",
   402: "บัญชีหรือ key ติดเรื่องเครดิต ตรวจสอบในเว็บ OpenRouter",
   429: "ใช้ถี่เกินไปหรือครบโควตาฟรี รอสักพักแล้วลองใหม่"
 };
 
-async function ask(messages, signal) {
+// รับคำตอบแบบทยอยส่ง (stream) จะได้เห็นข้อความทันที
+async function ask(messages, signal, onText) {
   const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
     method: "POST", signal,
     headers: {"Authorization": "Bearer " + apiKey, "Content-Type": "application/json"},
-    body: JSON.stringify({model: "openrouter/free", messages})
+    body: JSON.stringify({model: "openrouter/free", messages, stream: true})
   });
-  const data = await res.json().catch(() => ({}));
-  const content = data.choices?.[0]?.message?.content;
-  if (!res.ok || !content) {
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
     throw new Error(ERRORS[res.status] || data.error?.message || "AI ไม่ได้ตอบ ลองส่งอีกครั้ง (" + res.status + ")");
   }
-  return {content, model: data.model};
+  const reader = res.body.getReader(), decoder = new TextDecoder();
+  let buffer = "", content = "", model = "", done = false;
+  while (!done) {
+    const chunk = await reader.read();
+    buffer += chunk.done ? "\n" : decoder.decode(chunk.value, {stream: true});
+    const lines = buffer.split("\n");
+    buffer = lines.pop();
+    for (const line of lines) {
+      if (!line.startsWith("data:")) continue;
+      const raw = line.slice(5).trim();
+      if (raw === "[DONE]") { done = true; break; }
+      const data = JSON.parse(raw);
+      if (data.error) throw new Error(data.error.message || "AI หยุดตอบกลางทาง ลองใหม่อีกครั้ง");
+      model = data.model || model;
+      const piece = data.choices?.[0]?.delta?.content;
+      if (piece) { content += piece; onText(content); }
+    }
+    if (chunk.done) break;
+  }
+  if (!content) throw new Error("AI ไม่ได้ตอบ ลองส่งอีกครั้ง");
+  if (!done) content += "\n\n(การเชื่อมต่อจบก่อนกำหนด คำตอบอาจไม่ครบ)";
+  return {content, model};
 }
 
 $("form").onsubmit = async event => {
@@ -266,10 +313,17 @@ $("form").onsubmit = async event => {
   const question = {role: "user", content: text + sending.map(file =>
     '\n\n<file name="' + file.name + '">\n' + file.text + '\n</file>').join("")};
   try {
-    const reply = await ask([SYSTEM, ...history.slice(-20), question], current.signal);
+    const reply = await ask([SYSTEM, ...history.slice(-10), question], current.signal, partial => {
+      const chat = $("chat");
+      const atBottom = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 60;
+      waiting.classList.add("text");
+      waiting.textContent = partial;
+      if (atBottom) scrollDown();
+    });
     history.push(question, {role: "assistant", content: reply.content});
     attached = attached.filter(x => !sending.includes(x));
     showFiles();
+    waiting.classList.remove("text");
     waiting.textContent = "";
     render(waiting, reply.content);
     if (reply.model) waiting.append(el("div", "meta", "โมเดล: " + reply.model));
@@ -280,6 +334,7 @@ $("form").onsubmit = async event => {
     }
     waiting.scrollIntoView({block: "start"});
   } catch (e) {
+    waiting.classList.remove("text");
     waiting.classList.add("error");
     waiting.textContent = e.name === "AbortError" ? "หยุดแล้ว" :
       e instanceof TypeError ? "เชื่อมต่อไม่ได้ ตรวจอินเทอร์เน็ตแล้วลองใหม่" : e.message;
@@ -300,14 +355,23 @@ $("saveBtn").onclick = () => {
 };
 $("attach").onclick = () => $("picker").click();
 $("picker").onchange = async () => { await addFiles([...$("picker").files]); $("picker").value = ""; };
-if (!synth) $("voiceBtn").hidden = true;
-else synth.getVoices();  // ให้เบราว์เซอร์เริ่มโหลดรายการเสียง
+$("rate").value = pref.get("rate") || "1.1";
+const showRate = () => $("rateText").textContent = Number($("rate").value).toFixed(1) + "x";
+showRate();
+$("rate").oninput = () => { showRate(); pref.set("rate", $("rate").value); };
+if (!synth) { $("voiceBtn").hidden = true; $("voiceSettings").hidden = true; }
+else {
+  listVoices();
+  synth.onvoiceschanged = listVoices;  // บางเครื่องโหลดรายการเสียงช้า
+}
+$("voiceSelect").onchange = () => pref.set("voice", $("voiceSelect").value);
+$("testVoice").onclick = () => { stopSpeaking(); synth.speak(makeUtterance("สวัสดีครับน้อง วันนี้อยากให้ช่วยเขียนโค้ดอะไรครับ")); };
 $("voiceBtn").onclick = () => {
   autoRead = !autoRead;
   $("voiceBtn").textContent = autoRead ? "🔊" : "🔇";
   stopSpeaking();
   // iPhone ต้องเริ่มเสียงครั้งแรกจากการกดปุ่ม
-  if (autoRead) synth.speak(Object.assign(new SpeechSynthesisUtterance("เปิดเสียงแล้วครับ"), {lang: "th-TH"}));
+  if (autoRead) synth.speak(makeUtterance("เปิดเสียงแล้วครับ"));
 };
 $("keyBtn").onclick = () => $("setup").hidden = !$("setup").hidden;
 $("newBtn").onclick = () => {
