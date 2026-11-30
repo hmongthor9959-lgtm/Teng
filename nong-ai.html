@@ -44,6 +44,8 @@ textarea{resize:none}
 iframe{flex:1;border:0;background:#fff}
 #files{display:flex;flex-wrap:wrap;gap:6px;padding:8px 14px 0}
 #attach{padding:10px 12px;font-size:20px}
+#shareBar{position:fixed;left:10px;right:10px;bottom:calc(10px + env(safe-area-inset-bottom));z-index:10;display:flex;gap:8px;padding:10px;background:var(--card);border:1px solid var(--main);border-radius:14px}
+#shareBar button:first-child{flex:1;min-width:0;overflow-wrap:anywhere}
 #setup{max-height:60dvh;overflow-y:auto;flex-shrink:0}
 #voiceSettings{margin-top:10px}
 select{flex:1;min-width:0;font:inherit;background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:6px}
@@ -91,6 +93,7 @@ const SYSTEM = {role: "system", content: `คุณคือ น้อง AI ผ
 - ภาษาม้ง: เขียนด้วยอักษรโรมันแบบ RPA (เช่น Nyob zoo, Ua tsaug) ใช้สำเนียงเดียวกับผู้ใช้ คือ Hmoob Dawb (ม้งขาว) หรือ Moob Leeg (ม้งเขียว) ถ้าไม่รู้ใช้ Hmoob Dawb ใช้ประโยคง่าย ๆ และอย่าแต่งคำที่ไม่แน่ใจ
 - ตอบให้ตรงคำถาม กระชับ ถ้าผู้ใช้แค่ทักทาย ให้ทักกลับสั้น ๆ อย่าโยงเข้าเรื่อง Minecraft หรือแพ็กเอง
 - ถ้าคำถามไม่ชัด ให้ถามกลับ ถ้าไม่รู้หรือไม่แน่ใจ ให้บอกตรง ๆ ห้ามแต่งข้อมูล
+- ผู้ใช้แนบรูป วิดีโอ PDF และไฟล์ได้ วิดีโอจะถูกส่งมาเป็นภาพนิ่งเรียงตามเวลา คุณไม่ได้ยินเสียงและไม่เห็นช่วงระหว่างภาพ ถ้าไม่ได้รับรูปหรือเนื้อหาไฟล์ ให้บอกตรง ๆ ห้ามเดา
 - ใส่โค้ดในบล็อก \`\`\` พร้อมชื่อภาษา ถ้าทำหน้าเว็บให้รวม HTML CSS JavaScript เป็นไฟล์เดียว คุณรันคำสั่งเองไม่ได้ อย่าอ้างว่าทดสอบแล้ว
 
 กฎต่อจากนี้ใช้เฉพาะเมื่อผู้ใช้ถามเรื่อง Minecraft หรือขอแพ็ก/แอดออน
@@ -143,8 +146,12 @@ world.afterEvents.itemUse.subscribe(({ source, itemStack }) => {
 });
 \`\`\``};
 const KEY_NAME = "nong-ai-key";
-let controller = null, apiKey = "", attached = [];
-const MAX_FILES_SIZE = 150000;  // รวมทุกไฟล์ (ไบต์)
+let controller = null, apiKey = "", attached = [], adding = 0;
+const MAX_FILES_SIZE = 150000;  // ข้อความรวมทุกไฟล์ (ไบต์)
+const MAX_IMAGES = 10;          // รูปรวมภาพจากวิดีโอ ต่อหนึ่งข้อความ
+const VIDEO_FRAMES = 8;
+const MAX_PDF_SIZE = 5e6;       // PDF รวมต่อหนึ่งข้อความ
+const media = new WeakMap();    // รูปและ PDF เก็บในหน่วยความจำเท่านั้น ไม่ลง localStorage เพราะพื้นที่เต็มง่าย
 const EXT = {html:"html", css:"css", js:"js", javascript:"js", json:"json", python:"py", py:"py", java:"java", typescript:"ts", ts:"ts", php:"php", bash:"sh", sh:"sh", markdown:"md", md:"md", xml:"xml", c:"c", cpp:"cpp", lua:"lua", sql:"sql"};
 
 // เบราว์เซอร์บางโหมดใช้ localStorage ไม่ได้
@@ -181,7 +188,37 @@ async function copy(text, b) {
   setTimeout(() => b.textContent = "ก็อป", 2000);
 }
 
+// เปิดหน้าแชร์ก่อน ถ้าเบราว์เซอร์แชร์ไฟล์ชนิดนี้ไม่ได้ค่อยดาวน์โหลดแบบปกติ
 function saveBlob(blob, name) {
+  const file = new File([blob], name, {type: "application/octet-stream"});
+  let canShare = false;
+  try { canShare = !!(navigator.share && navigator.canShare && navigator.canShare({files: [file]})); } catch {}
+  if (canShare) shareFile(file); else linkDownload(blob, name);
+}
+
+async function shareFile(file) {
+  $("shareBar")?.remove();
+  try { await navigator.share({files: [file]}); }
+  catch (e) {
+    if (e.name === "AbortError") return;                      // ผู้ใช้ปิดหน้าแชร์เอง
+    if (e.name === "NotAllowedError") showShareBar(file);     // เตรียมไฟล์นานเกินไป ต้องให้กดอีกครั้ง
+    else linkDownload(file, file.name);
+  }
+}
+
+function showShareBar(file) {
+  $("shareBar")?.remove();
+  const bar = el("div"), share = button("📤 แตะเพื่อแชร์ " + file.name, () => {
+    bar.remove();
+    navigator.share({files: [file]}).catch(e => { if (e.name !== "AbortError") linkDownload(file, file.name); });
+  });
+  bar.id = "shareBar";
+  share.className = "main";
+  bar.append(share, button("✕", () => bar.remove()));
+  document.body.append(bar);
+}
+
+function linkDownload(blob, name) {
   const link = document.createElement("a");
   link.href = URL.createObjectURL(blob);
   link.download = name;
@@ -203,26 +240,176 @@ function download(code, lang, path) {
 function showFiles() {
   $("files").hidden = !attached.length;
   $("files").replaceChildren(...attached.map(file =>
-    button("📄 " + file.name + " ✕", () => { attached = attached.filter(x => x !== file); showFiles(); })));
+    button(file.icon + " " + file.name + " ✕", () => { attached = attached.filter(x => x !== file); showFiles(); })));
+}
+
+const readDataUrl = blob => new Promise((ok, fail) => {
+  const reader = new FileReader();
+  reader.onload = () => ok(reader.result);
+  reader.onerror = () => fail(new Error("อ่านไฟล์ไม่ได้"));
+  reader.readAsDataURL(blob);
+});
+
+// ย่อรูปหรือภาพจากวิดีโอ แล้วแปลงเป็น JPEG
+function toJpeg(source, width, height, max) {
+  const scale = Math.min(1, max / Math.max(width, height));
+  const canvas = Object.assign(document.createElement("canvas"),
+    {width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale))});
+  const g = canvas.getContext("2d");
+  g.fillStyle = "#fff";
+  g.fillRect(0, 0, canvas.width, canvas.height);
+  g.drawImage(source, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL("image/jpeg", 0.82);
+}
+
+async function readImage(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const image = new Image();
+    image.src = url;
+    await image.decode().catch(() => { throw new Error("เปิดรูปนี้ไม่ได้ ลองใช้ JPG หรือ PNG"); });
+    return toJpeg(image, image.naturalWidth || 512, image.naturalHeight || 512, 1280);
+  } finally { URL.revokeObjectURL(url); }
+}
+
+const waitEvent = (target, name, start) => new Promise((ok, fail) => {
+  const finish = error => {
+    clearTimeout(timer);
+    target.removeEventListener(name, done);
+    target.removeEventListener("error", bad);
+    error ? fail(error) : ok();
+  };
+  const done = () => finish(), bad = () => finish(new Error("เปิดวิดีโอนี้ไม่ได้"));
+  const timer = setTimeout(() => finish(new Error("อ่านวิดีโอนานเกินไป ลองคลิปที่สั้นลง")), 15000);
+  target.addEventListener(name, done);
+  target.addEventListener("error", bad);
+  start();
+});
+
+async function readVideo(file, count) {
+  const url = URL.createObjectURL(file);
+  const video = Object.assign(document.createElement("video"), {muted: true, playsInline: true, preload: "auto"});
+  try {
+    await waitEvent(video, "loadedmetadata", () => { video.src = url; video.load(); });
+    // iPhone บางรุ่นไม่โหลดภาพจนกว่าจะสั่งเล่น
+    video.play().then(() => video.pause()).catch(() => {});
+    const duration = video.duration;
+    if (!Number.isFinite(duration) || duration <= 0 || !video.videoWidth) throw new Error("อ่านความยาวหรือภาพของวิดีโอไม่ได้");
+    const frames = [], times = [];
+    for (let i = 0; i < count; i++) {
+      const time = duration * (i + 0.5) / count;
+      await waitEvent(video, "seeked", () => { video.pause(); video.currentTime = time; });
+      await new Promise(ok => setTimeout(ok, 80));
+      frames.push(toJpeg(video, video.videoWidth, video.videoHeight, 768));
+      times.push(time.toFixed(1));
+    }
+    return {frames, note: "วิดีโอยาว " + duration.toFixed(1) + " วินาที ส่งมาเป็นภาพนิ่ง " + count +
+      " ภาพ ณ วินาทีที่ " + times.join(", ") + " (ไม่มีเสียง)"};
+  } finally {
+    video.removeAttribute("src");
+    video.load();
+    URL.revokeObjectURL(url);
+  }
+}
+
+function decodeText(bytes) {
+  const text = new TextDecoder("utf-8", {fatal: true}).decode(bytes);
+  if (text.includes("\0")) throw new Error("binary");
+  return text;
+}
+
+// เปิดดูข้างใน .zip .mcpack .mcaddon: ส่งรายชื่อไฟล์และเนื้อหาไฟล์ข้อความ
+async function readArchive(file, room) {
+  if (file.size > 20e6) throw new Error("ไฟล์บีบอัดใหญ่เกินไป (ไม่เกิน 20 MB)");
+  let entries;
+  try { entries = readZip(new Uint8Array(await file.arrayBuffer())); }
+  catch { throw new Error("เปิดไฟล์บีบอัดนี้ไม่ได้"); }
+  const names = [...entries.keys()].filter(n => !n.endsWith("/"));
+  let text = "รายชื่อไฟล์ข้างใน:\n" + names.slice(0, 200).join("\n");
+  let size = new TextEncoder().encode(text).length, skipped = 0;
+  if (size > room) throw new Error("ข้อความรวมเกิน 150 KB");
+  for (const name of names) {
+    if (!/\.(json|js|ts|txt|lang|md|html|css|mcfunction|material|xml)$/i.test(name)) continue;
+    if (entries.get(name).size > room - size) { skipped++; continue; }
+    try {
+      const part = "\n\n--- " + name + " ---\n" + await entryText(entries.get(name));
+      const length = new TextEncoder().encode(part).length;
+      if (size + length > room) { skipped++; continue; }
+      text += part;
+      size += length;
+    } catch { skipped++; }
+  }
+  if (skipped) text += "\n\n(มี " + skipped + " ไฟล์ที่ไม่ได้ส่ง เพราะใหญ่เกินหรืออ่านไม่ได้)";
+  return {text, size};
+}
+
+async function readAttachment(file, others) {
+  const imagesUsed = others.reduce((n, x) => n + (x.images?.length || 0), 0);
+  const room = MAX_FILES_SIZE - others.reduce((n, x) => n + (x.text !== undefined ? x.size : 0), 0);
+  const base = {name: file.name, size: file.size};
+  if (/^video\//.test(file.type) || /\.(mp4|mov|m4v|webm)$/i.test(file.name)) {
+    const count = Math.min(VIDEO_FRAMES, MAX_IMAGES - imagesUsed);
+    if (count < 2) throw new Error("รูปเต็มแล้ว (ไม่เกิน " + MAX_IMAGES + " รูปต่อครั้ง)");
+    const {frames, note} = await readVideo(file, count);
+    return {...base, icon: "🎬", images: frames, note};
+  }
+  if (/^image\//.test(file.type) && !/svg/.test(file.type) || /\.(jpe?g|png|webp|gif|heic|heif|bmp)$/i.test(file.name)) {
+    if (imagesUsed >= MAX_IMAGES) throw new Error("รูปเต็มแล้ว (ไม่เกิน " + MAX_IMAGES + " รูปต่อครั้ง)");
+    return {...base, icon: "🖼️", images: [await readImage(file)]};
+  }
+  if (/\.pdf$/i.test(file.name) || file.type === "application/pdf") {
+    const used = others.reduce((n, x) => n + (x.pdf ? x.size : 0), 0);
+    if (used + file.size > MAX_PDF_SIZE) throw new Error("PDF ใหญ่เกินไป (รวมไม่เกิน 5 MB)");
+    const data = await readDataUrl(file);
+    return {...base, icon: "📕", pdf: "data:application/pdf;base64," + data.slice(data.indexOf(",") + 1)};
+  }
+  if (/\.(zip|mcpack|mcaddon|mcworld|mctemplate)$/i.test(file.name)) {
+    const {text, size} = await readArchive(file, room);
+    return {...base, icon: "🗜️", text, size};
+  }
+  if (file.size > room) throw new Error("ใหญ่เกินไป (ข้อความรวมได้ไม่เกิน 150 KB)");
+  try { return {...base, icon: "📄", text: decodeText(await file.arrayBuffer())}; }
+  catch { throw new Error("ยังอ่านไฟล์ชนิดนี้ไม่ได้"); }
 }
 
 async function addFiles(list) {
-  const problems = [];
-  for (const file of list) {
-    const used = attached.filter(x => x.name !== file.name).reduce((n, x) => n + x.size, 0);
-    if (used + file.size > MAX_FILES_SIZE) { problems.push(file.name + ": ใหญ่เกินไป (รวมได้ไม่เกิน 150 KB)"); continue; }
-    try {
-      const text = new TextDecoder("utf-8", {fatal: true}).decode(await file.arrayBuffer());
-      if (text.includes("\0")) throw new Error("binary");
-      attached = attached.filter(x => x.name !== file.name);
-      attached.push({name: file.name, size: file.size, text});
-    } catch {
-      problems.push(file.name + ": อ่านไม่ได้ รองรับเฉพาะไฟล์ข้อความหรือโค้ด");
+  const problems = [], target = session;
+  adding++;
+  try {
+    for (const file of list) {
+      $("files").hidden = false;
+      $("files").append(el("div", "meta", "⏳ กำลังอ่าน " + file.name + "..."));
+      try {
+        const item = await readAttachment(file, attached.filter(x => x.name !== file.name));
+        if (session !== target) return;   // เปลี่ยนแชทระหว่างอ่านไฟล์
+        attached = attached.filter(x => x.name !== file.name);
+        attached.push(item);
+      } catch (e) { problems.push(file.name + ": " + e.message); }
+      showFiles();
     }
-  }
-  showFiles();
+  } finally { adding--; showFiles(); }
   if (problems.length) alert(problems.join("\n"));
 }
+
+// แปลงไฟล์แนบเป็นข้อความ (เก็บในประวัติ) และส่วนรูป/PDF (เก็บชั่วคราว)
+function buildQuestion(text, files) {
+  let content = text;
+  const parts = [];
+  for (const file of files) {
+    if (file.text !== undefined) content += '\n\n<file name="' + file.name + '">\n' + file.text + '\n</file>';
+    if (file.images) {
+      content += "\n\n(แนบ" + (file.note ? " " + file.name + ": " + file.note : "รูป " + file.name) + ")";
+      parts.push({type: "text", text: "รูปต่อไปนี้มาจาก " + file.name + (file.note ? " : " + file.note : "")},
+        ...file.images.map(url => ({type: "image_url", image_url: {url}})));
+    }
+    if (file.pdf) {
+      content += "\n\n(แนบ PDF " + file.name + ")";
+      parts.push({type: "file", file: {filename: file.name, file_data: file.pdf}});
+    }
+  }
+  return {question: {role: "user", content}, parts};
+}
+const withParts = (content, parts) => [{type: "text", text: content}, ...parts];
 
 // ---------- อ่านออกเสียง (ใช้เสียงที่มีในเครื่อง ไม่เสียเงิน) ----------
 const synth = window.speechSynthesis;
@@ -658,14 +845,20 @@ const ERRORS = {
 // รายชื่อโมเดลฟรีเปลี่ยนได้ ดูล่าสุดที่ openrouter.ai/collections/free-models
 const MODELS = ["google/gemma-4-31b-it:free", "nvidia/nemotron-3-ultra-550b-a55b:free", "google/gemma-4-26b-a4b-it:free"];
 
+// ใช้ตอนมีรูปหรือวิดีโอ (ต้องเป็นโมเดลที่ดูรูปได้)
+const VISION_MODELS = ["google/gemma-4-31b-it:free", "google/gemma-4-26b-a4b-it:free", "nvidia/nemotron-3.5-super-vl:free"];
+
 // รับคำตอบแบบทยอยส่ง (stream) จะได้เห็นข้อความทันที
 async function ask(messages, signal, onText) {
   const send = choice => fetch("https://openrouter.ai/api/v1/chat/completions", {
     method: "POST", signal,
     headers: {"Authorization": "Bearer " + apiKey, "Content-Type": "application/json"},
-    body: JSON.stringify({...choice, messages, stream: true})
+    body: JSON.stringify({...choice, ...extra, messages, stream: true})
   });
-  let res = await send({models: MODELS});
+  const types = messages.flatMap(m => Array.isArray(m.content) ? m.content.map(p => p.type) : []);
+  // อ่าน PDF ด้วยตัวแปลงฟรี ถ้าไม่ระบุ OpenRouter อาจใช้ตัวที่เสียเงิน
+  const extra = types.includes("file") ? {plugins: [{id: "file-parser", pdf: {engine: "cloudflare-ai"}}]} : {};
+  let res = await send({models: types.includes("image_url") ? VISION_MODELS : MODELS});
   if (!res.ok && res.status !== 401 && res.status !== 402) res = await send({model: "openrouter/free"});
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
@@ -775,6 +968,7 @@ function listChats() {
 $("form").onsubmit = async event => {
   event.preventDefault();
   if (controller) { controller.abort(); return; }
+  if (adding) { alert("กำลังอ่านไฟล์อยู่ รอสักครู่แล้วกดส่งอีกครั้งครับ"); return; }
   const typed = $("input").value.trim();
   if (!typed && !attached.length) return;
   const text = typed || "ช่วยดูไฟล์นี้ให้หน่อย";
@@ -790,11 +984,13 @@ $("form").onsubmit = async event => {
   stopSpeaking();
   const current = controller = new AbortController();
   $("send").textContent = "หยุด";
-  const question = {role: "user", content: text + sending.map(file =>
-    '\n\n<file name="' + file.name + '">\n' + file.text + '\n</file>').join("")};
+  const {question, parts} = buildQuestion(text, sending);
   try {
-    const earlier = chat.messages.slice(-10).map(({role, content}) => ({role, content}));
-    const messages = [SYSTEM, ...earlier, question];
+    const recent = chat.messages.slice(-10);
+    // ถามต่อเรื่องรูปเดิมได้: แนบรูปชุดล่าสุดไปอีกครั้ง (เฉพาะตอนยังไม่ปิดหน้า)
+    const lastMedia = parts.length ? null : [...recent].reverse().find(m => media.has(m));
+    const earlier = recent.map(m => ({role: m.role, content: m === lastMedia ? withParts(m.content, media.get(m)) : m.content}));
+    const messages = [SYSTEM, ...earlier, parts.length ? {role: "user", content: withParts(question.content, parts)} : question];
     const onText = partial => {
       const chat = $("chat");
       const atBottom = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 60;
@@ -814,7 +1010,9 @@ $("form").onsubmit = async event => {
     }
     if (current.signal.aborted) throw new DOMException("หยุดแล้ว", "AbortError");   // กดหยุดหรือเปลี่ยนแชทระหว่างรอ
     const answer = {role: "assistant", content: reply.content, model: reply.model, problem};
-    chat.messages.push({...question, text, files: sending.map(file => file.name)}, answer);
+    const asked = {...question, text, files: sending.map(file => file.name)};
+    if (parts.length) media.set(asked, parts);
+    chat.messages.push(asked, answer);
     chat.time = Date.now();
     chats = [chat, ...chats.filter(c => c !== chat)];
     saveChats();
