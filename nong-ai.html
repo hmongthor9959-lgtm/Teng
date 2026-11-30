@@ -93,7 +93,7 @@ const SYSTEM = {role: "system", content: `คุณคือ น้อง AI ผ
 - ภาษาม้ง: เขียนด้วยอักษรโรมันแบบ RPA (เช่น Nyob zoo, Ua tsaug) ใช้สำเนียงเดียวกับผู้ใช้ คือ Hmoob Dawb (ม้งขาว) หรือ Moob Leeg (ม้งเขียว) ถ้าไม่รู้ใช้ Hmoob Dawb ใช้ประโยคง่าย ๆ และอย่าแต่งคำที่ไม่แน่ใจ
 - ตอบให้ตรงคำถาม กระชับ ถ้าผู้ใช้แค่ทักทาย ให้ทักกลับสั้น ๆ อย่าโยงเข้าเรื่อง Minecraft หรือแพ็กเอง
 - ถ้าคำถามไม่ชัด ให้ถามกลับ ถ้าไม่รู้หรือไม่แน่ใจ ให้บอกตรง ๆ ห้ามแต่งข้อมูล
-- ผู้ใช้แนบรูป วิดีโอ PDF และไฟล์ได้ วิดีโอจะถูกส่งมาเป็นภาพนิ่งเรียงตามเวลา คุณไม่ได้ยินเสียงและไม่เห็นช่วงระหว่างภาพ ถ้าไม่ได้รับรูปหรือเนื้อหาไฟล์ ให้บอกตรง ๆ ห้ามเดา
+- ผู้ใช้แนบรูป วิดีโอ PDF และไฟล์ได้ วิดีโอจะถูกส่งมาเป็นภาพนิ่งเรียงตามเวลา คุณไม่ได้ยินเสียงและไม่เห็นช่วงระหว่างภาพ ถ้าไม่ได้รับรูปหรือเนื้อหาไฟล์ ให้บอกตรง ๆ ห้ามเดา\n- ไฟล์ Minecraft ที่แนบมา ระบบแตกให้แล้ว เนื้อหาอยู่ในข้อความ อย่าบอกให้ผู้ใช้แตกไฟล์หรือเปลี่ยนนามสกุลเอง คุณไม่ได้รับรูปและเสียงที่อยู่ในแพ็ก และคัดลอกไฟล์เหล่านั้นไปใส่แพ็กใหม่ไม่ได้
 - ใส่โค้ดในบล็อก \`\`\` พร้อมชื่อภาษา ถ้าทำหน้าเว็บให้รวม HTML CSS JavaScript เป็นไฟล์เดียว คุณรันคำสั่งเองไม่ได้ อย่าอ้างว่าทดสอบแล้ว
 
 กฎต่อจากนี้ใช้เฉพาะเมื่อผู้ใช้ถามเรื่อง Minecraft หรือขอแพ็ก/แอดออน
@@ -147,7 +147,7 @@ world.afterEvents.itemUse.subscribe(({ source, itemStack }) => {
 \`\`\``};
 const KEY_NAME = "nong-ai-key";
 let controller = null, apiKey = "", attached = [], adding = 0;
-const MAX_FILES_SIZE = 150000;  // ข้อความรวมทุกไฟล์ (ไบต์)
+const MAX_FILES_SIZE = 300000;  // ข้อความรวมทุกไฟล์ (ไบต์)
 const MAX_IMAGES = 10;          // รูปรวมภาพจากวิดีโอ ต่อหนึ่งข้อความ
 const VIDEO_FRAMES = 8;
 const MAX_PDF_SIZE = 5e6;       // PDF รวมต่อหนึ่งข้อความ
@@ -240,7 +240,7 @@ function download(code, lang, path) {
 function showFiles() {
   $("files").hidden = !attached.length;
   $("files").replaceChildren(...attached.map(file =>
-    button(file.icon + " " + file.name + " ✕", () => { attached = attached.filter(x => x !== file); showFiles(); })));
+    button(file.icon + " " + file.name + (file.text !== undefined && file.note ? " (" + file.note + ")" : "") + " ✕", () => { attached = attached.filter(x => x !== file); showFiles(); })));
 }
 
 const readDataUrl = blob => new Promise((ok, fail) => {
@@ -318,29 +318,136 @@ function decodeText(bytes) {
   return text;
 }
 
-// เปิดดูข้างใน .zip .mcpack .mcaddon: ส่งรายชื่อไฟล์และเนื้อหาไฟล์ข้อความ
-async function readArchive(file, room) {
-  if (file.size > 20e6) throw new Error("ไฟล์บีบอัดใหญ่เกินไป (ไม่เกิน 20 MB)");
-  let entries;
-  try { entries = readZip(new Uint8Array(await file.arrayBuffer())); }
-  catch { throw new Error("เปิดไฟล์บีบอัดนี้ไม่ได้"); }
-  const names = [...entries.keys()].filter(n => !n.endsWith("/"));
-  let text = "รายชื่อไฟล์ข้างใน:\n" + names.slice(0, 200).join("\n");
-  let size = new TextEncoder().encode(text).length, skipped = 0;
-  if (size > room) throw new Error("ข้อความรวมเกิน 150 KB");
-  for (const name of names) {
-    if (!/\.(json|js|ts|txt|lang|md|html|css|mcfunction|material|xml)$/i.test(name)) continue;
-    if (entries.get(name).size > room - size) { skipped++; continue; }
-    try {
-      const part = "\n\n--- " + name + " ---\n" + await entryText(entries.get(name));
-      const length = new TextEncoder().encode(part).length;
-      if (size + length > room) { skipped++; continue; }
-      text += part;
-      size += length;
-    } catch { skipped++; }
+// ---------- อ่านไฟล์ Minecraft ----------
+const ARCHIVE = /\.(zip|mcpack|mcaddon|mcworld|mctemplate|mcproject|mcperf)$/i;
+const NBT_FILE = /\.(mcstructure|dat)$/i;
+const TEXT_FILE = /\.(json|js|ts|txt|lang|md|html|css|mcfunction|material|xml|properties|vertex|fragment|h)$/i;
+const byteLength = text => new TextEncoder().encode(text).length;
+
+async function entryBytes(entry) {
+  if (entry.method === 0) return entry.raw;
+  if (entry.method !== 8) throw new Error("บีบอัดแบบที่ไม่รองรับ");
+  const stream = new Blob([entry.raw]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
+// NBT แบบ little-endian ของ Bedrock (.mcstructure และ level.dat)
+function readNbt(bytes) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
+  let at = 0, nodes = 0;
+  const number = (size, read) => { const v = read(at); at += size; return v; };
+  const byte = () => number(1, a => view.getInt8(a));
+  const int = () => number(4, a => view.getInt32(a, true));
+  const string = () => {
+    const length = number(2, a => view.getUint16(a, true));
+    return new TextDecoder().decode(bytes.subarray(at, at += length));
+  };
+  const count = () => { const n = int(); if (n < 0 || n > bytes.length - at) throw new Error("NBT เสีย"); return n; };
+  function value(type, depth) {
+    if (depth > 64 || ++nodes > 2e6) throw new Error("NBT ใหญ่เกินไป");
+    if (type === 1) return byte();
+    if (type === 2) return number(2, a => view.getInt16(a, true));
+    if (type === 3) return int();
+    if (type === 4) return String(number(8, a => view.getBigInt64(a, true)));
+    if (type === 5) return number(4, a => view.getFloat32(a, true));
+    if (type === 6) return number(8, a => view.getFloat64(a, true));
+    if (type === 7 || type === 11 || type === 12) {
+      const item = type === 7 ? 1 : type === 11 ? 3 : 4;
+      return Array.from({length: count()}, () => value(item, depth + 1));
+    }
+    if (type === 8) return string();
+    if (type === 9) { const item = byte(); return Array.from({length: count()}, () => value(item, depth + 1)); }
+    if (type === 10) {
+      const object = {};
+      for (let t = byte(); t !== 0; t = byte()) { const key = string(); object[key] = value(t, depth + 1); }
+      return object;
+    }
+    throw new Error("NBT เสีย");
   }
-  if (skipped) text += "\n\n(มี " + skipped + " ไฟล์ที่ไม่ได้ส่ง เพราะใหญ่เกินหรืออ่านไม่ได้)";
-  return {text, size};
+  const type = byte();
+  string();
+  return value(type, 0);
+}
+
+function describeNbt(bytes, name) {
+  if (/level\.dat(_old)?$/i.test(name)) return "ข้อมูลโลก: " + JSON.stringify(readNbt(bytes.subarray(8)));
+  const data = readNbt(bytes);
+  if (!/\.mcstructure$/i.test(name)) return JSON.stringify(data);
+  // สิ่งก่อสร้าง: สรุปขนาดและจำนวนบล็อกแต่ละชนิด
+  const palette = data.structure?.palette?.default?.block_palette || [];
+  const used = new Map();
+  for (const index of data.structure?.block_indices?.[0] || []) used.set(index, (used.get(index) || 0) + 1);
+  return "สิ่งก่อสร้าง ขนาด (กว้าง, สูง, ลึก): " + (data.size || []).join(", ") + "\nบล็อกที่ใช้:\n" +
+    palette.map((block, i) => block.name + " " + JSON.stringify(block.states || {}) + " x" + (used.get(i) || 0)).join("\n") +
+    "\nจำนวน entity: " + (data.structure?.entities?.length || 0);
+}
+
+// แตกไฟล์ รวมถึง .mcpack ที่ซ้อนอยู่ใน .mcaddon
+async function collectEntries(bytes, prefix, depth, out, state) {
+  for (const [name, entry] of readZip(bytes)) {
+    if (name.endsWith("/") || /(^|\/)(__MACOSX\/|\.DS_Store$)/.test(name)) continue;
+    if (out.length >= 5000) return;
+    if (ARCHIVE.test(name) && depth < 3) {
+      try {
+        if ((state.unpacked += entry.size) > 100e6) throw new Error("ใหญ่เกินไป");
+        await collectEntries(await entryBytes(entry), prefix + name + "/", depth + 1, out, state);
+        continue;
+      } catch {}
+    }
+    out.push({path: prefix + name, entry});
+  }
+}
+
+// ไฟล์สำคัญส่งก่อน เผื่อพื้นที่ไม่พอ
+function priority(path) {
+  if (/(^|\/)(manifest\.json|levelname\.txt|level\.dat|world_\w+_packs\.json)$/i.test(path)) return 0;
+  if (/\.(js|ts|mcfunction)$/i.test(path)) return 1;
+  if (/(^|\/)(items|blocks|entities|entity|recipes|attachables|animations|animation_controllers|render_controllers)\//i.test(path)) return 2;
+  if (/\.mcstructure$|_texture\.json$|(en_US|th_TH)\.lang$/i.test(path)) return 3;
+  if (/\.lang$|(^|\/)(ui|texts)\//i.test(path)) return 5;
+  return 4;
+}
+
+async function readArchive(file, room) {
+  const isWorld = /\.(mcworld|mctemplate)$/i.test(file.name);
+  if (file.size > 150e6) throw new Error("ไฟล์ใหญ่เกินไป (ไม่เกิน 150 MB)");
+  const list = [];
+  try { await collectEntries(new Uint8Array(await file.arrayBuffer()), "", 0, list, {unpacked: 0}); }
+  catch { throw new Error("เปิดไฟล์นี้ไม่ได้ ไฟล์อาจเสียหรือถูกเข้ารหัส"); }
+  const listed = list.filter(x => !/(^|\/)db\//.test(x.path));   // db/ คือข้อมูลบล็อกของโลก อ่านเป็นข้อความไม่ได้
+  let text = "รายชื่อไฟล์ข้างใน (" + listed.length + " ไฟล์):";
+  let size = byteLength(text), shown = 0;
+  for (const {path} of listed) {
+    const line = "\n" + path, length = byteLength(line);
+    if (size + length > room * 0.3) break;
+    text += line; size += length; shown++;
+  }
+  if (shown < listed.length) text += "\n...และอีก " + (listed.length - shown) + " ไฟล์";
+  if (isWorld || listed.length < list.length) text += "\n(อ่านบล็อกและสิ่งของที่อยู่ในโลกไม่ได้)";
+  size = byteLength(text);
+  const wanted = listed.filter(x => TEXT_FILE.test(x.path) || NBT_FILE.test(x.path))
+    .sort((a, b) => priority(a.path) - priority(b.path));
+  const skipped = [];
+  for (const {path, entry} of wanted) {
+    try {
+      if (entry.size > 5e6) throw new Error("ใหญ่เกินไป");
+      const data = await entryBytes(entry);
+      let body = NBT_FILE.test(path) ? describeNbt(data, path) : new TextDecoder().decode(data);
+      if (/\.(json|material)$/i.test(path)) {   // ตัดช่องว่างและคอมเมนต์ เพื่อประหยัดพื้นที่
+        try { body = JSON.stringify(JSON.parse(body.replace(/("(?:\\.|[^"\\])*")|\/\/.*|\/\*[\s\S]*?\*\//g, (m, s) => s || ""))); } catch {}
+      }
+      const part = "\n\n--- " + path + " ---\n" + body, length = byteLength(part);
+      if (size + length > room - 2000) { skipped.push(path); continue; }
+      text += part; size += length;
+    } catch { skipped.push(path); }
+  }
+  if (skipped.length) {
+    const note = "\n\n(เนื้อหา " + skipped.length + " ไฟล์ไม่ได้ส่ง เพราะใหญ่เกินหรืออ่านไม่ได้ เช่น " +
+      skipped.slice(0, 5).join(", ").slice(0, 600) + ")";
+    text += note; size += byteLength(note);
+  }
+  if (size > room) throw new Error("ข้อความรวมเกินขีดจำกัด ลองแนบทีละไฟล์");
+  return {text, size, skipped: skipped.length};
 }
 
 async function readAttachment(file, others) {
@@ -363,11 +470,20 @@ async function readAttachment(file, others) {
     const data = await readDataUrl(file);
     return {...base, icon: "📕", pdf: "data:application/pdf;base64," + data.slice(data.indexOf(",") + 1)};
   }
-  if (/\.(zip|mcpack|mcaddon|mcworld|mctemplate)$/i.test(file.name)) {
-    const {text, size} = await readArchive(file, room);
-    return {...base, icon: "🗜️", text, size};
+  if (ARCHIVE.test(file.name)) {
+    if (room < 5000) throw new Error("พื้นที่ข้อความเต็มแล้ว ลองแนบทีละไฟล์");
+    const {text, size, skipped} = await readArchive(file, room);
+    return {...base, icon: "🗜️", text, size, note: skipped ? "อ่านได้ไม่ครบ ขาด " + skipped + " ไฟล์" : ""};
   }
-  if (file.size > room) throw new Error("ใหญ่เกินไป (ข้อความรวมได้ไม่เกิน 150 KB)");
+  if (NBT_FILE.test(file.name)) {
+    if (file.size > 5e6) throw new Error("ใหญ่เกินไป (ไม่เกิน 5 MB)");
+    let text;
+    try { text = describeNbt(new Uint8Array(await file.arrayBuffer()), file.name); }
+    catch { throw new Error("อ่านข้อมูล Minecraft ในไฟล์นี้ไม่ได้"); }
+    if (byteLength(text) > room) throw new Error("ข้อมูลยาวเกินขีดจำกัด");
+    return {...base, icon: "🧱", text, size: byteLength(text)};
+  }
+  if (file.size > room) throw new Error("ใหญ่เกินไป (ข้อความรวมได้ไม่เกิน 300 KB)");
   try { return {...base, icon: "📄", text: decodeText(await file.arrayBuffer())}; }
   catch { throw new Error("ยังอ่านไฟล์ชนิดนี้ไม่ได้"); }
 }
