@@ -89,7 +89,8 @@ const SYSTEM = {role: "system", content: `คุณคือ น้อง AI ผ
 - เวลาแก้ไข ให้ส่งไฟล์ของแพ็กใหม่ครบทุกไฟล์
 - พาธต้องอยู่ในบรรทัดเปิดบล็อกโค้ดเท่านั้น ห้ามเขียนชื่อไฟล์เป็นหัวข้อแยกบรรทัด ห้ามสร้างโฟลเดอร์ชื่อ mcpacks หรือโฟลเดอร์ชื่อแพ็ก
 - ปุ่มสร้าง .mcpack มีอยู่ในหน้านี้แล้ว ถ้าผู้ใช้ขอ mcpack ให้ส่งไฟล์ตามรูปแบบข้างบน
-- ถ้าขอเปลี่ยนท่าเดินผู้เล่น ใช้ไฟล์นี้เป็นต้นแบบ แล้วปรับตัวเลขตามที่ขอ (ไม่ต้องมีโมเดลหรือรูป)
+- ถ้าขอเปลี่ยนท่าเดินผู้เล่น ใช้ไฟล์นี้เป็นต้นแบบ แล้วปรับตัวเลขตามที่ขอ (ไม่ต้องมีโมเดลหรือรูป) ส่งไฟล์นี้ไฟล์เดียว ใช้ตัวแปร variable.tcos0 เท่านั้น ห้ามสร้างชื่อท่าใหม่ เพราะเกมจะไม่เรียกใช้
+- ห้ามส่ง RP/entity/player.entity.json และ RP/animation_controllers/player.* เพราะจะทับตัวผู้เล่นจนขยับไม่ได้
 \`\`\`json file=RP/animations/player.animation.json
 {"format_version":"1.8.0","animations":{
 "animation.player.move.arms":{"loop":true,"bones":{"leftarm":{"rotation":["variable.tcos0 * 1.8",0,0]},"rightarm":{"rotation":["variable.tcos0 * -1.8",0,0]}}},
@@ -401,6 +402,9 @@ async function buildPack(list, name) {
     if (/(^|\/)manifest\.json$/i.test(path)) continue;   // หน้าเว็บสร้างให้เอง จะได้ UUID ถูกต้อง
     if (path.includes("/") && !PACK_FOLDERS[type].includes(path.split("/")[0])) {
       problems.push(file.path + ": Minecraft Bedrock ไม่รู้จักโฟลเดอร์นี้"); continue;
+    }
+    if (type === "RP" && /^(entity\/player\.entity\.json|animation_controllers\/player\.)/i.test(path)) {
+      problems.push(file.path + ": ห้ามส่งไฟล์นี้ จะทับตัวผู้เล่นจนพัง ให้ส่งแค่ RP/animations/player.animation.json"); continue;
     }
     try {
       let data;
