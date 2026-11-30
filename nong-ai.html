@@ -33,10 +33,12 @@ textarea{resize:none}
 #preview{position:fixed;inset:0;background:var(--bg);display:flex;flex-direction:column;padding-top:env(safe-area-inset-top)}
 #preview .bar{padding:10px 14px}
 iframe{flex:1;border:0;background:#fff}
+#files{display:flex;flex-wrap:wrap;gap:6px;padding:8px 14px 0}
+#attach{padding:10px 12px;font-size:20px}
 </style>
 </head>
 <body>
-<header><b>🤖 น้อง AI</b><button id="keyBtn">ตั้งค่า key</button><button id="newBtn">แชทใหม่</button></header>
+<header><b>🤖 น้อง AI</b><button id="voiceBtn" type="button" aria-label="อ่านออกเสียงอัตโนมัติ">🔇</button><button id="keyBtn">ตั้งค่า key</button><button id="newBtn">แชทใหม่</button></header>
 
 <section id="setup">
   <input id="key" type="password" placeholder="วาง API key (sk-or-...)" autocomplete="off" autocapitalize="off">
@@ -47,7 +49,10 @@ iframe{flex:1;border:0;background:#fff}
 
 <main id="chat"><div class="msg">สวัสดีครับน้อง อยากให้ช่วยเขียนโค้ดอะไรครับ</div></main>
 
+<div id="files" hidden></div>
 <form id="form">
+  <button id="attach" type="button" aria-label="อัปโหลดไฟล์">📎</button>
+  <input id="picker" type="file" multiple hidden>
   <textarea id="input" rows="2" placeholder="พิมพ์งานที่อยากให้ช่วย..."></textarea>
   <button id="send" class="main">ส่ง</button>
 </form>
@@ -61,7 +66,9 @@ iframe{flex:1;border:0;background:#fff}
 const $ = id => document.getElementById(id);
 const SYSTEM = {role: "system", content: "คุณคือ น้อง AI ผู้ช่วยเขียนโค้ด ตอบภาษาไทย อธิบายสั้นและเข้าใจง่าย ใส่โค้ดในบล็อก ``` พร้อมชื่อภาษา ถ้าทำหน้าเว็บให้รวม HTML CSS JavaScript เป็นไฟล์เดียว คุณรันคำสั่งไม่ได้ อย่าอ้างว่าทดสอบแล้ว"};
 const KEY_NAME = "nong-ai-key";
-let history = [], controller = null, apiKey = "";
+let history = [], controller = null, apiKey = "", attached = [];
+const MAX_FILES_SIZE = 150000;  // รวมทุกไฟล์ (ไบต์)
+const EXT = {html:"html", css:"css", js:"js", javascript:"js", json:"json", python:"py", py:"py", java:"java", typescript:"ts", ts:"ts", php:"php", bash:"sh", sh:"sh", markdown:"md", md:"md", xml:"xml", c:"c", cpp:"cpp", lua:"lua", sql:"sql"};
 
 // เบราว์เซอร์บางโหมดใช้ localStorage ไม่ได้
 const store = {
@@ -97,6 +104,80 @@ async function copy(text, b) {
   setTimeout(() => b.textContent = "ก็อป", 2000);
 }
 
+function download(code, lang) {
+  const ext = /^\s*(<!doctype html|<html)/i.test(code) ? "html" : EXT[lang] || "txt";
+  const base = ext === "html" ? "page" : "code";  // ไม่ใช้ index.html กันทับเว็บเดิม
+  const name = prompt("ตั้งชื่อไฟล์", base + "." + ext);
+  if (!name || !name.trim()) return;
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(new Blob([code], {type: "application/octet-stream"}));
+  link.download = name.trim();
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+}
+
+function showFiles() {
+  $("files").hidden = !attached.length;
+  $("files").replaceChildren(...attached.map(file =>
+    button("📄 " + file.name + " ✕", () => { attached = attached.filter(x => x !== file); showFiles(); })));
+}
+
+async function addFiles(list) {
+  const problems = [];
+  for (const file of list) {
+    const used = attached.filter(x => x.name !== file.name).reduce((n, x) => n + x.size, 0);
+    if (used + file.size > MAX_FILES_SIZE) { problems.push(file.name + ": ใหญ่เกินไป (รวมได้ไม่เกิน 150 KB)"); continue; }
+    try {
+      const text = new TextDecoder("utf-8", {fatal: true}).decode(await file.arrayBuffer());
+      if (text.includes("\0")) throw new Error("binary");
+      attached = attached.filter(x => x.name !== file.name);
+      attached.push({name: file.name, size: file.size, text});
+    } catch {
+      problems.push(file.name + ": อ่านไม่ได้ รองรับเฉพาะไฟล์ข้อความหรือโค้ด");
+    }
+  }
+  showFiles();
+  if (problems.length) alert(problems.join("\n"));
+}
+
+// ---------- อ่านออกเสียง (ใช้เสียงที่มีในเครื่อง ไม่เสียเงิน) ----------
+const synth = window.speechSynthesis;
+let autoRead = false, speaking = null, utterances = [];
+
+function stopSpeaking() {
+  if (speaking) speaking.textContent = "🔊 ฟัง";
+  speaking = null;
+  utterances = [];
+  if (synth) synth.cancel();
+}
+
+function speak(text, b) {
+  stopSpeaking();
+  const clean = text.replace(/https?:\/\/\S+/g, " ")
+    .replace(/[*_#`>|~]|\p{Extended_Pictographic}/gu, " ").replace(/\s+/g, " ").trim()
+    || "มีโค้ดให้ดูบนหน้าจอครับ";
+  // แบ่งเป็นท่อนสั้น ๆ เพราะบางเบราว์เซอร์หยุดอ่านกลางทางเมื่อข้อความยาว
+  const parts = clean.match(/[\s\S]{1,160}(?=\s|$)|[\s\S]{1,160}/g);
+  const voice = synth.getVoices().find(v => v.lang.toLowerCase().startsWith("th"));
+  speaking = b;
+  b.textContent = "⏹ หยุดอ่าน";
+  utterances = parts.map((part, i) => {
+    const u = new SpeechSynthesisUtterance(part.trim());
+    u.lang = "th-TH";
+    if (voice) u.voice = voice;
+    if (i === parts.length - 1) u.onend = () => { if (utterances.includes(u)) stopSpeaking(); };
+    return u;
+  });
+  utterances.forEach(u => synth.speak(u));
+}
+
+function speakButton(box) {
+  const text = [...box.querySelectorAll(".text")].map(n => n.textContent).join(" ");
+  return button("🔊 ฟัง", b => speaking === b ? stopSpeaking() : speak(text, b));
+}
+
 function showPreview(code, lang) {
   let page = code;
   if (lang === "js" || lang === "javascript") {
@@ -115,7 +196,8 @@ function showPreview(code, lang) {
 
 function codeBlock(code, lang) {
   const box = el("div", "code"), bar = el("div", "bar"), pre = el("pre");
-  bar.append(el("span", "", lang || "โค้ด"), button("ก็อป", b => copy(code, b)));
+  bar.append(el("span", "", lang || "โค้ด"), button("ก็อป", b => copy(code, b)),
+    button("⬇ โหลด", () => download(code, lang)));
   const isPage = lang === "html" || /^\s*(<!doctype html|<html)/i.test(code);
   if (isPage || lang === "js" || lang === "javascript") {
     bar.append(button("▶ ดูผล", () => showPreview(code, isPage ? "html" : lang)));
@@ -165,30 +247,43 @@ async function ask(messages, signal) {
 $("form").onsubmit = async event => {
   event.preventDefault();
   if (controller) { controller.abort(); return; }
-  const text = $("input").value.trim();
-  if (!text) return;
+  const typed = $("input").value.trim();
+  if (!typed && !attached.length) return;
+  const text = typed || "ช่วยดูไฟล์นี้ให้หน่อย";
+  const sending = [...attached];
   if (!apiKey) { $("setup").hidden = false; $("key").focus(); return; }
 
-  render(addMessage("user"), text);
+  const mine = addMessage("user");
+  render(mine, text);
+  for (const file of sending) mine.append(el("div", "meta", "📎 " + file.name));
   $("input").value = "";
   const waiting = addMessage("");
   waiting.textContent = "กำลังคิด...";
   scrollDown();
+  stopSpeaking();
   const current = controller = new AbortController();
   $("send").textContent = "หยุด";
-  const question = {role: "user", content: text};
+  const question = {role: "user", content: text + sending.map(file =>
+    '\n\n<file name="' + file.name + '">\n' + file.text + '\n</file>').join("")};
   try {
     const reply = await ask([SYSTEM, ...history.slice(-20), question], current.signal);
     history.push(question, {role: "assistant", content: reply.content});
+    attached = attached.filter(x => !sending.includes(x));
+    showFiles();
     waiting.textContent = "";
     render(waiting, reply.content);
     if (reply.model) waiting.append(el("div", "meta", "โมเดล: " + reply.model));
+    if (synth) {
+      const listen = speakButton(waiting);
+      waiting.append(listen);
+      if (autoRead) listen.click();
+    }
     waiting.scrollIntoView({block: "start"});
   } catch (e) {
     waiting.classList.add("error");
     waiting.textContent = e.name === "AbortError" ? "หยุดแล้ว" :
       e instanceof TypeError ? "เชื่อมต่อไม่ได้ ตรวจอินเทอร์เน็ตแล้วลองใหม่" : e.message;
-    if (!$("input").value) $("input").value = text;
+    if (!$("input").value) $("input").value = typed;
     scrollDown();
   } finally {
     controller = null;
@@ -203,10 +298,24 @@ $("saveBtn").onclick = () => {
   if (!ok && $("remember").checked) alert("เบราว์เซอร์นี้จำ key ไม่ได้ ใช้ได้จนกว่าจะปิดหน้า");
   $("setup").hidden = true;
 };
+$("attach").onclick = () => $("picker").click();
+$("picker").onchange = async () => { await addFiles([...$("picker").files]); $("picker").value = ""; };
+if (!synth) $("voiceBtn").hidden = true;
+else synth.getVoices();  // ให้เบราว์เซอร์เริ่มโหลดรายการเสียง
+$("voiceBtn").onclick = () => {
+  autoRead = !autoRead;
+  $("voiceBtn").textContent = autoRead ? "🔊" : "🔇";
+  stopSpeaking();
+  // iPhone ต้องเริ่มเสียงครั้งแรกจากการกดปุ่ม
+  if (autoRead) synth.speak(Object.assign(new SpeechSynthesisUtterance("เปิดเสียงแล้วครับ"), {lang: "th-TH"}));
+};
 $("keyBtn").onclick = () => $("setup").hidden = !$("setup").hidden;
 $("newBtn").onclick = () => {
   if (controller) controller.abort();
+  stopSpeaking();
   history = [];
+  attached = [];
+  showFiles();
   $("chat").replaceChildren(el("div", "msg", "เริ่มแชทใหม่แล้วครับ"));
 };
 $("closeBtn").onclick = () => { $("preview").hidden = true; $("frameBox").replaceChildren(); };
