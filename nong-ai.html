@@ -53,8 +53,6 @@ select{flex:1;min-width:0;font:inherit;background:var(--card);color:var(--text);
   <button id="saveBtn" class="main">บันทึก</button>
   <div id="voiceSettings">
     <label>เสียง <select id="voiceSelect"></select></label>
-    <label>ความทุ้ม <input id="pitch" type="range" min="0.5" max="1.2" step="0.05"> <span id="pitchText"></span></label>
-    <small>ความทุ้มใช้กับเสียงของเครื่องเท่านั้น เสียงออนไลน์จะส่งข้อความที่อ่านไปให้ผู้ให้บริการเสียง</small>
     <label>ความเร็ว <input id="rate" type="range" min="0.8" max="1.8" step="0.1" value="1.1"> <span id="rateText"></span></label>
     <button id="testVoice" type="button">🔊 ลองฟัง</button>
   </div>
@@ -183,29 +181,13 @@ async function addFiles(list) {
   if (problems.length) alert(problems.join("\n"));
 }
 
-// ---------- อ่านออกเสียง ----------
-// เสียงผู้ชายออนไลน์ผ่าน OpenRouter (ใช้ key เดียวกับแชท)
-// เสียงฟรีของ Fish Audio ประกาศให้ฟรีถึง 30 พ.ย. 2026 หลังจากนั้นอาจใช้ไม่ได้
-const ONLINE_VOICES = {
-  // Veda ไม่อยู่ในรายชื่อเสียงสำเร็จรูป 30 เสียง อาจใช้ผ่าน OpenRouter ไม่ได้
-  "veda": {label: "🎙 Veda อบอุ่น (Gemini เสียเงิน, ทดลอง)", model: "google/gemini-3.8-flash-tts", voice: "Veda", format: "pcm", style: "Warm, thoughtful"},
-  "fish-story": {label: "👨 ชายไทย เล่าเรื่อง (ออนไลน์ ฟรี)", model: "fish-audio/s2.1-pro-free:free", voice: "05ff52aa5aff4e9b9f38b3e4403d2e90", format: "mp3"},
-  "fish-mid": {label: "👨 ชายไทย เสียงกลาง (ออนไลน์ ฟรี)", model: "fish-audio/s2.1-pro-free:free", voice: "1d5ab69eb15848f89696514d3ac03401", format: "mp3"},
-  "puck": {label: "👨 ชาย Puck ร่าเริง (Gemini เสียเงิน)", model: "google/gemini-3.8-flash-tts", voice: "Puck", format: "pcm"},
-  "achird": {label: "👨 ชาย Achird เป็นกันเอง (Gemini เสียเงิน)", model: "google/gemini-3.8-flash-tts", voice: "Achird", format: "pcm"},
-  "charon": {label: "👨 ชาย Charon เล่าข้อมูล (Gemini เสียเงิน)", model: "google/gemini-3.8-flash-tts", voice: "Charon", format: "pcm"}
-};
-const player = new Audio();
-let speechRequest = null, audioUrl = "";
+// ---------- อ่านออกเสียง (ใช้เสียงที่มีในเครื่อง ไม่เสียเงิน) ----------
 const synth = window.speechSynthesis;
 const pref = {
   get(k) { try { return localStorage.getItem("nong-ai-" + k) || ""; } catch { return ""; } },
   set(k, v) { try { localStorage.setItem("nong-ai-" + k, v); } catch {} }
 };
-const isMale = v => /niwat|นิวัฒน์|(^|[^e])male|ผู้ชาย/i.test(v.name);
-function thaiVoices() {   // เสียงผู้ชาย (ถ้าเครื่องมี) ขึ้นก่อน
-  return (synth ? synth.getVoices() : []).filter(v => v.lang.toLowerCase().startsWith("th")).sort((a, b) => isMale(b) - isMale(a));
-}
+function thaiVoices() { return synth.getVoices().filter(v => v.lang.toLowerCase().startsWith("th")); }
 function makeUtterance(text) {
   const u = new SpeechSynthesisUtterance(text);
   u.lang = "th-TH";
@@ -213,32 +195,19 @@ function makeUtterance(text) {
   const voices = thaiVoices();
   const voice = voices.find(v => v.voiceURI === $("voiceSelect").value) || voices[0];
   if (voice) u.voice = voice;
-  u.pitch = Number($("pitch").value);
   return u;
-}
-// ถ้าไม่มีเสียงผู้ชายในเครื่อง ลดระดับเสียงให้ทุ้มลงแทน
-function showPitch() {
-  const voice = thaiVoices().find(v => v.voiceURI === $("voiceSelect").value);
-  $("pitch").value = pref.get("pitch") || (voice && isMale(voice) ? "1" : "0.65");
-  $("pitchText").textContent = Number($("pitch").value).toFixed(2);
 }
 function listVoices() {
   const options = thaiVoices().map(v => Object.assign(el("option", "", v.name), {value: v.voiceURI}));
-  if (!options.length && synth) options.push(Object.assign(el("option", "", "เสียงไทยของเครื่อง"), {value: ""}));
-  options.unshift(...Object.entries(ONLINE_VOICES).map(([id, v]) => Object.assign(el("option", "", v.label), {value: id})));
+  if (!options.length) options.push(Object.assign(el("option", "", "เสียงไทยของเครื่อง"), {value: ""}));
   $("voiceSelect").replaceChildren(...options);
-  const saved = pref.get("voice2");
+  const saved = pref.get("voice");
   if (options.some(o => o.value === saved)) $("voiceSelect").value = saved;
-  showPitch();
 }
 let speaking = null, utterances = [];
 
 function stopSpeaking() {
-  if (speaking) speaking.textContent = speaking.dataset.label || "🔊 ฟัง";
-  if (speechRequest) speechRequest.abort();
-  speechRequest = null;
-  player.onended = player.onerror = null;
-  player.pause();
+  if (speaking) speaking.textContent = "🔊 ฟัง";
   speaking = null;
   utterances = [];
   if (synth) synth.cancel();
@@ -253,60 +222,12 @@ function speak(text, b) {
   const parts = clean.match(/[\s\S]{1,160}(?=\s|$)|[\s\S]{1,160}/g);
   speaking = b;
   b.textContent = "⏹ หยุดอ่าน";
-  const online = ONLINE_VOICES[$("voiceSelect").value];
-  if (online) { speakOnline(clean, online, b); return; }
-  if (!synth) { stopSpeaking(); return; }
   utterances = parts.map((part, i) => {
     const u = makeUtterance(part.trim());
     if (i === parts.length - 1) u.onend = () => { if (utterances.includes(u)) stopSpeaking(); };
     return u;
   });
   utterances.forEach(u => synth.speak(u));
-}
-
-// ไฟล์ WAV จากข้อมูลเสียงดิบ (16 บิต ช่องเดียว)
-function toWav(pcm, sampleRate) {
-  const v = new DataView(new ArrayBuffer(44));
-  const word = (at, text) => [...text].forEach((c, i) => v.setUint8(at + i, c.charCodeAt(0)));
-  word(0, "RIFF"); v.setUint32(4, 36 + pcm.byteLength, true); word(8, "WAVEfmt ");
-  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
-  v.setUint32(24, sampleRate, true); v.setUint32(28, sampleRate * 2, true);
-  v.setUint16(32, 2, true); v.setUint16(34, 16, true); word(36, "data"); v.setUint32(40, pcm.byteLength, true);
-  return new Blob([v, pcm], {type: "audio/wav"});
-}
-
-async function speakOnline(text, option, b) {
-  if (!apiKey) { stopSpeaking(); alert("ใส่ API key แล้วกดบันทึกก่อนครับ"); return; }
-  // iPhone ยอมให้เล่นเสียงทีหลังได้ ถ้าเริ่มเล่นทันทีตอนกดปุ่ม จึงเล่นเสียงเงียบก่อน
-  player.src = URL.createObjectURL(toWav(new Uint8Array(1600), 8000));
-  player.play().catch(() => {});
-  const current = speechRequest = new AbortController();
-  b.textContent = "⏳ โหลดเสียง... (กดเพื่อหยุด)";
-  try {
-    const res = await fetch("https://openrouter.ai/api/v1/audio/speech", {
-      method: "POST", signal: current.signal,
-      headers: {"Authorization": "Bearer " + apiKey, "Content-Type": "application/json"},
-      body: JSON.stringify({model: option.model, voice: option.voice, input: text.slice(0, 3000), response_format: option.format, instructions: option.style})
-    });
-    if (!res.ok) {
-      const data = await res.json().catch(() => ({}));
-      throw new Error("(" + res.status + ") " + (data.error?.message || ""));
-    }
-    const data = await res.arrayBuffer();
-    if (speechRequest !== current) return;
-    const rate = Number((res.headers.get("Content-Type") || "").match(/rate=(\d+)/)?.[1]) || 24000;
-    if (audioUrl) URL.revokeObjectURL(audioUrl);
-    audioUrl = URL.createObjectURL(option.format === "pcm" ? toWav(data, rate) : new Blob([data], {type: "audio/mpeg"}));
-    player.src = audioUrl;
-    player.playbackRate = Number($("rate").value);
-    player.onended = stopSpeaking;
-    await player.play();
-    b.textContent = "⏹ หยุดอ่าน";
-  } catch (e) {
-    if (speechRequest !== current) return;   // ผู้ใช้กดหยุดเอง
-    stopSpeaking();
-    alert("เสียงออนไลน์ใช้ไม่ได้ " + e.message + "\nลองเลือกเสียงอื่นในปุ่ม ตั้งค่า");
-  }
 }
 
 function speakButton(box) {
@@ -755,7 +676,10 @@ $("form").onsubmit = async event => {
       waiting.append(el("div", "text error-note", "⚠️ ครั้งนี้ยังสร้างแพ็กไม่ได้ครับ ลองบอกให้ละเอียดขึ้นว่าอยากเห็นอะไรในเกม แล้วส่งใหม่\n(" + problem + ")"));
     } else if (packFiles.length) waiting.append(packButton(packFiles), worldButton(packFiles));
     if (reply.model) waiting.append(el("div", "meta", "โมเดล: " + reply.model));
-    waiting.append(speakButton(waiting));
+    if (synth) {
+      const listen = speakButton(waiting);
+      waiting.append(listen);
+    }
     waiting.scrollIntoView({block: "start"});
   } catch (e) {
     waiting.classList.remove("text");
@@ -783,13 +707,13 @@ $("rate").value = pref.get("rate") || "1.1";
 const showRate = () => $("rateText").textContent = Number($("rate").value).toFixed(1) + "x";
 showRate();
 $("rate").oninput = () => { showRate(); pref.set("rate", $("rate").value); };
-listVoices();
-if (synth) synth.onvoiceschanged = listVoices;  // บางเครื่องโหลดรายการเสียงช้า
-$("voiceSelect").onchange = () => { pref.set("voice2", $("voiceSelect").value); showPitch(); };
-$("pitch").oninput = () => { pref.set("pitch", $("pitch").value); showPitch(); };
-$("testVoice").dataset.label = "🔊 ลองฟัง";
-$("testVoice").onclick = () => speaking === $("testVoice") ? stopSpeaking() :
-  speak("สวัสดีครับน้อง วันนี้อยากให้ช่วยเขียนโค้ดอะไรครับ", $("testVoice"));
+if (!synth) $("voiceSettings").hidden = true;
+else {
+  listVoices();
+  synth.onvoiceschanged = listVoices;  // บางเครื่องโหลดรายการเสียงช้า
+}
+$("voiceSelect").onchange = () => pref.set("voice", $("voiceSelect").value);
+$("testVoice").onclick = () => { stopSpeaking(); synth.speak(makeUtterance("สวัสดีครับน้อง วันนี้อยากให้ช่วยเขียนโค้ดอะไรครับ")); };
 $("keyBtn").onclick = () => $("setup").hidden = !$("setup").hidden;
 $("newBtn").onclick = () => {
   if (controller) controller.abort();
