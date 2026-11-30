@@ -81,13 +81,18 @@ const SYSTEM = {role: "system", content: `คุณคือ น้อง AI ผ
 \`\`\`json file=RP/texts/languages.json
 \`\`\`javascript file=BP/scripts/main.js
 - ขึ้นต้นพาธด้วย RP/ (resource pack) หรือ BP/ (behavior pack) ถ้าผู้ใช้ขอ resource pack ล้วน ห้ามมี BP/
-- ไม่ต้องเขียน manifest.json และ pack_icon.png ระบบสร้างให้
+- ไม่ต้องเขียน manifest.json ระบบสร้างให้
+- คุณตั้งชื่อแพ็กได้ ให้ส่งไฟล์นี้ ข้างในมีแค่ชื่อบรรทัดเดียว (ถ้าผู้ใช้บอกชื่อ ใช้ตามนั้นทุกตัวอักษร)
+\`\`\`text file=RP/pack_name.txt
+- คุณใส่รูปแพ็กได้ ให้วาดเป็น SVG ขนาด width="64" height="64" ในบล็อกนี้ (ไม่ส่งก็ได้ ระบบมีรูปเริ่มต้น)
+\`\`\`svg file=RP/pack_icon.png
+- ห้ามตอบว่าเปลี่ยนชื่อหรือใส่รูปแพ็กไม่ได้ เมื่อผู้ใช้ขอ ให้ส่งไฟล์ของแพ็กใหม่ครบทุกไฟล์พร้อมสองไฟล์นี้
 - รูปภาพ: เขียนเป็น SVG ครบทั้งรูปในบล็อก \`\`\`svg file=RP/textures/....png ระบบจะแปลงเป็น PNG ใช้รูปทรงง่าย ๆ แบบพิกเซล ห้ามอ้างไฟล์ภายนอก
 - แต่ง hotbar: RP/textures/ui/hotbar_slot.png (20x22 ระบบคัดลอกให้ครบ 9 ช่อง), RP/textures/ui/selected_hotbar_slot.png (24x24), RP/textures/ui/hotbar_start_cap.png และ hotbar_end_cap.png (1x22)
 - เวลาแก้ไข ให้ส่งไฟล์ของแพ็กใหม่ครบทุกไฟล์
 - พาธต้องอยู่ในบรรทัดเปิดบล็อกโค้ดเท่านั้น ห้ามเขียนชื่อไฟล์เป็นหัวข้อแยกบรรทัด ห้ามสร้างโฟลเดอร์ชื่อ mcpacks หรือโฟลเดอร์ชื่อแพ็ก
 - ปุ่มสร้าง .mcpack มีอยู่ในหน้านี้แล้ว ถ้าผู้ใช้ขอ mcpack ให้ส่งไฟล์ตามรูปแบบข้างบน
-- ถ้าขอเปลี่ยนท่าเดินผู้เล่น ใช้ไฟล์นี้เป็นต้นแบบ แล้วปรับตัวเลขตามที่ขอ (ไม่ต้องมีโมเดลหรือรูป) ส่งไฟล์นี้ไฟล์เดียว ใช้ตัวแปร variable.tcos0 เท่านั้น ห้ามสร้างชื่อท่าใหม่ เพราะเกมจะไม่เรียกใช้
+- ถ้าขอเปลี่ยนท่าเดินผู้เล่น ใช้ไฟล์นี้เป็นต้นแบบ แล้วปรับตัวเลขตามที่ขอ (ไม่ต้องมีโมเดลหรือรูป) ท่าเดินใช้ไฟล์นี้ไฟล์เดียว (แนบ pack_name.txt และ pack_icon.png ได้) ใช้ตัวแปร variable.tcos0 เท่านั้น ห้ามสร้างชื่อท่าใหม่ เพราะเกมจะไม่เรียกใช้
 - ห้ามส่ง RP/entity/player.entity.json และ RP/animation_controllers/player.* เพราะจะทับตัวผู้เล่นจนขยับไม่ได้
 \`\`\`json file=RP/animations/player.animation.json
 {"format_version":"1.8.0","animations":{
@@ -98,7 +103,27 @@ const SYSTEM = {role: "system", content: `คุณคือ น้อง AI ผ
 - ผู้ใช้ไม่เห็นโค้ด อย่าอธิบายโค้ด บอกสั้น ๆ ไม่เกิน 3 บรรทัดว่าในเกมจะเห็นหรือทำอะไรได้
 - แพ็กต้องมีผลที่เห็นได้จริงในเกม ห้ามส่งแค่โครงเปล่าหรือ console.log ถ้าคำขอไม่ชัดว่าอยากได้อะไร ให้ถามก่อน ยังไม่ต้องส่งไฟล์
 - ไฟล์ภาษาใช้ RP/texts/en_US.lang รูปแบบ key=value บรรทัดละคู่
-- สคริปต์อยู่ที่ BP/scripts/main.js เริ่มด้วย import { world, system } from "@minecraft/server"; ใช้เฉพาะ API รุ่น stable`};
+- สคริปต์อยู่ที่ BP/scripts/main.js เริ่มด้วย import { world, system } from "@minecraft/server"; ใช้เฉพาะ API รุ่น stable
+- ถ้าผู้ใช้อยากให้แอดออนรันคำสั่งหรือสร้างของเอง ให้ส่ง BP/scripts/main.js ที่สั่งงานด้วย player.runCommand("...") ห้ามใช้ runCommandAsync, world.events หรือ chatSend (ใช้ไม่ได้) การสั่งงานใช้ตอนผู้เล่นเกิด การใช้ไอเทม หรือ system.runInterval ต้นแบบ:
+\`\`\`javascript file=BP/scripts/main.js
+import { world, system } from "@minecraft/server";
+
+world.afterEvents.playerSpawn.subscribe(({ player, initialSpawn }) => {
+  if (!initialSpawn) return;
+  system.runTimeout(() => {
+    player.runCommand("give @s compass");
+    player.sendMessage("ถือเข็มทิศแล้วกดใช้ เพื่อสร้างบ้าน");
+  }, 40);
+});
+
+world.afterEvents.itemUse.subscribe(({ source, itemStack }) => {
+  if (itemStack.typeId !== "minecraft:compass") return;
+  source.runCommand("fill ~3 ~-1 ~-2 ~7 ~3 ~2 oak_planks hollow");
+  source.runCommand("fill ~3 ~ ~ ~3 ~1 ~ air");
+  source.runCommand("setblock ~5 ~ ~1 torch");
+  source.sendMessage("สร้างบ้านเสร็จแล้ว");
+});
+\`\`\``};
 const KEY_NAME = "nong-ai-key";
 let history = [], controller = null, apiKey = "", attached = [];
 const MAX_FILES_SIZE = 150000;  // รวมทุกไฟล์ (ไบต์)
@@ -315,10 +340,19 @@ const PACK_FOLDERS = {
   BP: ["aim_assist","animation_controllers","animations","biomes","blocks","cameras","dialogue","entities","feature_rules","features","functions","item_catalog","items","loot_tables","recipes","scripts","spawn_rules","structures","texts","trading","worldgen"]
 };
 
+// ชื่อแพ็กที่ AI ตั้งให้ (ว่าง = ยังไม่ได้ตั้ง)
+const NAME_FILE = /(^|\/)pack_name\.txt$/i;
+function packTitle(list) {
+  const file = list.find(f => NAME_FILE.test(f.path));
+  return file ? (file.code.trim().split("\n")[0] || "").replace(/[\\/:*?"<>|]/g, "").trim().slice(0, 60) : "";
+}
+
 async function buildPack(list, name) {
   const packs = {RP: new Map(), BP: new Map()}, problems = [];
   let useful = 0;   // จำนวนไฟล์ที่มีผลในเกมจริง (ไม่นับไฟล์ภาษา)
+  name = packTitle(list) || name;
   for (const file of list) {
+    if (NAME_FILE.test(file.path)) continue;
     let path = file.path.replace(/\\/g, "/").replace(/^(\.\/|\/)+/, "");
     let type = "RP";
     const prefix = path.match(/^(RP|BP)\//i);
@@ -330,6 +364,12 @@ async function buildPack(list, name) {
     }
     if (type === "RP" && /^(entity\/player\.entity\.json|animation_controllers\/player\.)/i.test(path)) {
       problems.push(file.path + ": ห้ามส่งไฟล์นี้ จะทับตัวผู้เล่นจนพัง ให้ส่งแค่ RP/animations/player.animation.json"); continue;
+    }
+    if (type === "BP" && /^scripts\/.*\.js$/i.test(path)) {
+      const old = file.code.match(/runCommandAsync|world\.events\.|chatSend/);
+      if (old) { problems.push(file.path + ": ใช้ " + old[0] + " ไม่ได้ในสคริปต์รุ่นนี้"); continue; }
+      try { new Function(file.code.replace(/^\s*import\s[^;\n]*;?/gm, "").replace(/^\s*export\s+/gm, "")); }   // ตรวจไวยากรณ์ ไม่ได้รัน
+      catch (e) { problems.push(file.path + ": โค้ดผิดไวยากรณ์ " + e.message); continue; }
     }
     try {
       let data;
@@ -363,6 +403,7 @@ async function buildPack(list, name) {
     const deps = [];
     if (type === "BP" && packs.RP.size) deps.push({uuid: ids.RP, version: [1, 0, 0]});
     if (type === "BP" && files.has("scripts/main.js")) {
+      manifest.header.min_engine_version = [1, 21, 90];
       manifest.modules.push({type: "script", language: "javascript", entry: "scripts/main.js", uuid: uuid(), version: [1, 0, 0]});
       deps.push({module_name: "@minecraft/server", version: "2.0.0"});
     }
@@ -375,8 +416,9 @@ async function buildPack(list, name) {
 }
 
 function packButton(files) {
-  const b = button("📦 โหลดไฟล์เข้าเกม (" + files.length + " ไฟล์)", async () => {
-    const typed = prompt("ตั้งชื่อแพ็ก", "NongPack");
+  const title = packTitle(files);
+  const b = button(title ? "📦 โหลด " + title + " เข้าเกม" : "📦 โหลดไฟล์เข้าเกม (" + files.length + " ไฟล์)", async () => {
+    const typed = title || prompt("ตั้งชื่อแพ็ก", "NongPack");
     if (!typed) return;
     const name = typed.replace(/[\\/:*?"<>|]/g, "").trim() || "NongPack";
     b.disabled = true;
@@ -452,7 +494,7 @@ function worldButton(files) {
       picker.remove();
       if (!file) return;
       try {
-        const world = await addToWorld(file, files, "NongPack");
+        const world = await addToWorld(file, files, packTitle(files) || "NongPack");
         // ต้องกดอีกครั้ง เพราะบางเบราว์เซอร์ไม่ยอมดาวน์โหลดหลังเลือกไฟล์
         const save = button("⬇ บันทึกโลกใหม่", () =>
           saveBlob(world, file.name.replace(/(\.mcworld|\.zip)?$/i, "") + "-nong.mcworld"));
